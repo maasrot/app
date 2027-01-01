@@ -16,7 +16,8 @@ export default function SeriesScreen({ series, tags, currency, onEdit, onToggle,
       <section className="section">
         <h2>Recurring</h2>
         <p className="lead">
-          Each schedule adds a record on its own, as a planned one you can confirm when the money moves.
+          Each schedule adds a record on its own: planned for you to confirm when the money moves, or
+          counted straight away when it happens by itself.
         </p>
         {series.length === 0 ? (
           <div className="empty">
