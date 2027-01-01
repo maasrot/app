@@ -145,7 +145,7 @@ BEGIN
   WHERE user_id = NEW.user_id;
   INSERT INTO month_totals (user_id, month, income, donation, entry_count)
   VALUES (NEW.user_id, substr(NEW.date, 1, 7),
-          CASE WHEN NEW.kind = 'income' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END,
+          CASE WHEN NEW.kind = 'income' THEN NEW.amount_primary ELSE 0 END,
           CASE WHEN NEW.kind = 'donation' THEN NEW.amount_primary ELSE 0 END, 1)
   ON CONFLICT(user_id, month) DO UPDATE SET
     income = income + excluded.income,
@@ -166,7 +166,7 @@ BEGIN
     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE user_id = OLD.user_id;
   UPDATE month_totals SET
-    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),
+    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' THEN OLD.amount_primary ELSE 0 END),
     donation = donation - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'donation' THEN OLD.amount_primary ELSE 0 END),
     entry_count = entry_count - (CASE WHEN OLD.deleted_at IS NULL THEN 1 ELSE 0 END)
   WHERE user_id = OLD.user_id AND month = substr(OLD.date, 1, 7);
@@ -184,7 +184,7 @@ BEGIN
   WHERE user_id = NEW.user_id;
   INSERT INTO month_totals (user_id, month, income, donation, entry_count)
   VALUES (NEW.user_id, substr(NEW.date, 1, 7),
-          CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END,
+          CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' THEN NEW.amount_primary ELSE 0 END,
           CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'donation' THEN NEW.amount_primary ELSE 0 END,
           CASE WHEN NEW.deleted_at IS NULL THEN 1 ELSE 0 END)
   ON CONFLICT(user_id, month) DO UPDATE SET
@@ -207,7 +207,7 @@ BEGIN
     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE user_id = OLD.user_id;
   UPDATE month_totals SET
-    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),
+    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' THEN OLD.amount_primary ELSE 0 END),
     donation = donation - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'donation' THEN OLD.amount_primary ELSE 0 END),
     entry_count = entry_count - (CASE WHEN OLD.deleted_at IS NULL THEN 1 ELSE 0 END)
   WHERE user_id = OLD.user_id AND month = substr(OLD.date, 1, 7);

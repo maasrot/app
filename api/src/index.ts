@@ -565,7 +565,7 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
   const where = filterClause(filters)
   const rows = await env.DB.prepare(
     `SELECT substr(date, 1, 7) AS month,
-            IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
             IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount_primary ELSE 0 END), 0) AS donation,
             count(*) AS entry_count
        FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}
@@ -720,7 +720,7 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
 
   const months = await env.DB.prepare(
     `SELECT substr(date, 1, 7) AS month,
-            IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
             IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount_primary ELSE 0 END), 0) AS donation,
             count(*) AS entry_count
        FROM entries WHERE user_id = ? AND deleted_at IS NULL GROUP BY month`,
