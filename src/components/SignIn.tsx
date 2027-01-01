@@ -85,6 +85,9 @@ export default function SignIn({ onSignedIn }: { onSignedIn: (state: State) => v
       ) : null}
       {error ? <div className="small" style={{ color: '#b3261e' }}>{error}</div> : null}
       {!ready && googleClientId ? <div className="small">Loading Google sign-in…</div> : null}
+      <a className="small signin-privacy" href="privacy.html">
+        Privacy
+      </a>
     </div>
   )
 }
