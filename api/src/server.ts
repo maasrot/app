@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { Hono } from 'hono'
 import { serve } from '@hono/node-server'
-import { corsHeaders, handle, materialiseAll, type Env } from './index'
+import { corsHeaders, handle, materialiseAll, recomputeAllTotals, type Env } from './index'
 import { d1FromSqlite } from './d1'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -32,6 +32,13 @@ const env: Env = {
 }
 
 if (!process.env.JWT_SECRET) console.warn('JWT_SECRET is not set; using a development secret.')
+
+// the stored totals are kept current by triggers; a start-up recount repairs anything from an older build
+try {
+  await recomputeAllTotals(env)
+} catch (error) {
+  console.error('totals recount failed', error)
+}
 
 const app = new Hono()
 app.all('*', async (c) => {

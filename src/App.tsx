@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, api, getToken, setToken } from './lib/api'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ApiError, api, getToken, setToken, type ListQuery } from './lib/api'
 import type { Entry, EntryInput, Kind, Series, SeriesInput, State, Tag } from './lib/types'
-import { summarise } from './lib/summary'
-import { emptyFilters, filterCount, filterEntries, type Filters } from './lib/filters'
+import { summaryFromTotals } from './lib/summary'
+import { emptyFilters, filterCount, type Filters } from './lib/filters'
 import { money } from './lib/format'
 import Hero from './components/Hero'
 import Toolbar, { type KindFilter, type StatusFilter } from './components/Toolbar'
@@ -20,9 +20,25 @@ import { ChevronIcon, Logo, PlusIcon, RepeatIcon, SettingsIcon } from './compone
 type View = 'home' | 'settings' | 'recurring'
 type SheetState =
   | { type: 'entry'; entry: Entry | null; kind: Kind }
-  | { type: 'detail'; id: string }
+  | { type: 'detail'; entry: Entry }
   | { type: 'filters' }
   | { type: 'series'; series: Series | null; kind: Kind }
+
+/** Records fetched per request; the list asks for the next page as it scrolls. */
+const PAGE_SIZE = 50
+
+interface ListState {
+  key: string
+  entries: Entry[]
+  nextCursor: string | null
+  total: number
+  loading: boolean
+}
+
+const emptyList: ListState = { key: '', entries: [], nextCursor: null, total: 0, loading: false }
+
+const EMPTY_QUERY: ListQuery = { q: '', kind: 'all', status: 'all', tags: [], from: '', to: '', min: '', max: '' }
+const queryKey = (q: ListQuery) => JSON.stringify(q)
 
 export default function App() {
   const [state, setState] = useState<State | null>(null)
@@ -36,16 +52,57 @@ export default function App() {
   const [fabOpen, setFabOpen] = useState(false)
   const [toast, setToast] = useState<ToastState | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [list, setList] = useState<ListState>(emptyList)
+
+  // one page set per filter combination, kept so switching back is instant
+  const pages = useRef(new Map<string, { entries: Entry[]; nextCursor: string | null; total: number }>())
+  const loadingMore = useRef(false)
+  const sentinel = useRef<HTMLDivElement | null>(null)
+
+  const query = useMemo<ListQuery>(
+    () => ({
+      q: q.trim(),
+      kind,
+      status,
+      tags: filters.tags,
+      from: filters.from,
+      to: filters.to,
+      min: filters.min ? String(Math.round(Number(filters.min) * 100)) : '',
+      max: filters.max ? String(Math.round(Number(filters.max) * 100)) : '',
+    }),
+    [q, kind, status, filters],
+  )
+  const key = queryKey(query)
+  const filtered = useMemo(
+    () =>
+      Boolean(
+        query.q ||
+          (kind !== 'all') ||
+          (status !== 'all') ||
+          filters.tags.length ||
+          filters.from ||
+          filters.to ||
+          filters.min ||
+          filters.max,
+      ),
+    [query, kind, status, filters],
+  )
+  const signedIn = state !== null
 
   const refresh = useCallback(async () => {
-    const next = await api.state()
+    const next = await api.state({ ...query, limit: PAGE_SIZE })
+    pages.current.clear()
+    pages.current.set(key, { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total })
     setState(next)
+    setList({ key, entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, loading: false })
     return next
-  }, [])
+  }, [key, query])
 
   const signOut = useCallback(() => {
     setToken(null)
+    pages.current.clear()
     setState(null)
+    setList(emptyList)
     setView('home')
   }, [])
 
@@ -63,8 +120,13 @@ export default function App() {
         return
       }
       try {
-        const next = await api.state()
-        if (!cancelled) setState(next)
+        const next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
+        if (!cancelled) {
+          const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total }
+          pages.current.set(queryKey(EMPTY_QUERY), first)
+          setState(next)
+          setList({ key: queryKey(EMPTY_QUERY), ...first, loading: false })
+        }
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) setToken(null)
       } finally {
@@ -77,18 +139,70 @@ export default function App() {
     }
   }, [])
 
-  const summary = useMemo(() => summarise(state?.entries ?? []), [state])
-  const visible = useMemo(
-    () =>
-      filterEntries(state?.entries ?? [], {
-        q,
-        kind,
-        status,
-        filters,
-        tags: state?.tags ?? [],
-      }),
-    [state, q, kind, status, filters],
-  )
+  // first page for whatever the list is currently filtered to
+  useEffect(() => {
+    if (!signedIn) return
+    const cached = pages.current.get(key)
+    if (cached) {
+      setList({ key, ...cached, loading: false })
+      return
+    }
+    let cancelled = false
+    setList({ key, entries: [], nextCursor: null, total: 0, loading: true })
+    api
+      .entries({ ...query, limit: PAGE_SIZE })
+      .then((page) => {
+        if (cancelled) return
+        pages.current.set(key, { entries: page.entries, nextCursor: page.nextCursor, total: page.total })
+        setList({ key, entries: page.entries, nextCursor: page.nextCursor, total: page.total, loading: false })
+      })
+      .catch((e) => {
+        if (cancelled) return
+        if (e instanceof ApiError && e.status === 401) signOut()
+        setList((l) => (l.key === key ? { ...l, loading: false } : l))
+      })
+    return () => {
+      cancelled = true
+    }
+    // query is represented by key
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, signedIn])
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore.current) return
+    if (!list.nextCursor || list.loading) return
+    loadingMore.current = true
+    const cursor = list.nextCursor
+    setList((l) => ({ ...l, loading: true }))
+    try {
+      const page = await api.entries({ ...query, limit: PAGE_SIZE, cursor })
+      setList((l) => {
+        if (l.key !== key) return l
+        const entries = [...l.entries, ...page.entries]
+        pages.current.set(key, { entries, nextCursor: page.nextCursor, total: page.total })
+        return { ...l, entries, nextCursor: page.nextCursor, total: page.total, loading: false }
+      })
+    } catch {
+      setList((l) => ({ ...l, loading: false }))
+    } finally {
+      loadingMore.current = false
+    }
+  }, [key, list.nextCursor, list.loading, query])
+
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el || !list.nextCursor) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMore()
+      },
+      { rootMargin: '600px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [loadMore, list.nextCursor, list.entries.length])
+
+  const summary = useMemo(() => summaryFromTotals(state?.totals ?? { due: 0, allocated: 0, unallocated: 0, given: 0, incomeMaaser: 0, plannedMaaser: 0, count: 0 }), [state])
 
   const createTag = useCallback(async (name: string): Promise<Tag> => {
     const tag = await api.createTag(name)
@@ -185,8 +299,16 @@ export default function App() {
     )
   }
 
-  const detailEntry = sheet?.type === 'detail' ? state.entries.find((e) => e.id === sheet.id) ?? null : null
   const currency = state.settings.currency
+  const monthNet = (month: string, loaded: Entry[]) => {
+    if (!filtered) {
+      const found = state.months.find((m) => m.month === month)
+      if (found) return found.net
+    }
+    let net = 0
+    for (const e of loaded) net += e.kind === 'income' ? e.amount : -e.amount
+    return net
+  }
 
   return (
     <>
@@ -231,9 +353,9 @@ export default function App() {
               filterCount={filterCount(filters)}
               onOpenFilters={() => setSheet({ type: 'filters' })}
             />
-            {visible.length !== state.entries.length ? (
+            {filtered ? (
               <div className="small" style={{ padding: '2px 2px 0' }}>
-                {visible.length} of {state.entries.length} records ·{' '}
+                {list.loading && !list.entries.length ? 'Loading…' : `${list.total} of ${state.totals.count} records`} ·{' '}
                 <button
                   style={{ textDecoration: 'underline', textUnderlineOffset: 2 }}
                   onClick={() => {
@@ -248,11 +370,26 @@ export default function App() {
               </div>
             ) : null}
             <EntryList
-              entries={visible}
+              entries={list.entries}
               tags={state.tags}
               currency={currency}
-              onSelect={(entry) => setSheet({ type: 'detail', id: entry.id })}
+              monthNet={monthNet}
+              onSelect={(entry) => setSheet({ type: 'detail', entry })}
             />
+            <div ref={sentinel} style={{ height: 1 }} />
+            {list.nextCursor ? (
+              <div className="small" style={{ textAlign: 'center', padding: '12px 0' }}>
+                {list.loading ? <div className="spinner" /> : (
+                  <button style={{ textDecoration: 'underline', textUnderlineOffset: 2 }} onClick={() => void loadMore()}>
+                    More
+                  </button>
+                )}
+              </div>
+            ) : list.entries.length ? (
+              <div className="small" style={{ textAlign: 'center', padding: '12px 0' }}>
+                {filtered ? `${list.total} records` : 'That is everything'}
+              </div>
+            ) : null}
           </>
         ) : view === 'settings' ? (
           <SettingsScreen
@@ -327,14 +464,14 @@ export default function App() {
         />
       ) : null}
 
-      {detailEntry ? (
+      {sheet?.type === 'detail' ? (
         <DetailSheet
-          entry={detailEntry}
+          entry={sheet.entry}
           tags={state.tags}
           currency={currency}
-          onEdit={() => setSheet({ type: 'entry', entry: detailEntry, kind: detailEntry.kind })}
-          onDelete={() => void deleteEntry(detailEntry)}
-          onConfirm={() => void confirmEntry(detailEntry)}
+          onEdit={() => setSheet({ type: 'entry', entry: sheet.entry, kind: sheet.entry.kind })}
+          onDelete={() => void deleteEntry(sheet.entry)}
+          onConfirm={() => void confirmEntry(sheet.entry)}
           onClose={() => setSheet(null)}
         />
       ) : null}
@@ -359,7 +496,7 @@ export default function App() {
 
       {toast ? <Toast toast={toast} onDone={() => setToast(null)} /> : null}
 
-      {summary.due > 0 && view === 'home' && state.entries.length === 0 ? (
+      {summary.due > 0 && view === 'home' && state.totals.count === 0 ? (
         <div className="small" style={{ textAlign: 'center' }}>
           {money(summary.due, currency)}
         </div>

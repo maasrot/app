@@ -262,8 +262,264 @@ async function ensureUser(env: Env, claims: Claims): Promise<string> {
   return id
 }
 
-async function loadState(env: Env, userId: string) {
-  const [user, settings, tags, entries, series] = await Promise.all([
+interface TotalsRow {
+  user_id: string
+  income_maaser: number
+  planned_maaser: number
+  given: number
+  allocated: number
+  entry_count: number
+}
+
+interface MonthRow {
+  month: string
+  income: number
+  donation: number
+  entry_count: number
+}
+
+export interface LedgerFilters {
+  kind?: EntryKind | null
+  status?: EntryStatus | null
+  tags?: string[]
+  q?: string
+  from?: string | null
+  to?: string | null
+  min?: number | null
+  max?: number | null
+}
+
+interface PageOptions {
+  limit?: number | null
+  cursor?: string | null
+  filters?: LedgerFilters
+}
+
+const ENTRY_COLUMNS =
+  'id, kind, amount, date, status, title, note, rate_bp, maaser, series_id, created_at, updated_at'
+
+/** SQL for the filter set the list is showing. Values come back in the same order. */
+function filterClause(filters: LedgerFilters): { sql: string; values: unknown[] } {
+  const parts: string[] = []
+  const values: unknown[] = []
+  if (filters.kind) {
+    parts.push('kind = ?')
+    values.push(filters.kind)
+  }
+  if (filters.status) {
+    parts.push('status = ?')
+    values.push(filters.status)
+  }
+  if (filters.from) {
+    parts.push('date >= ?')
+    values.push(filters.from)
+  }
+  if (filters.to) {
+    parts.push('date <= ?')
+    values.push(filters.to)
+  }
+  if (filters.min != null) {
+    parts.push('amount >= ?')
+    values.push(filters.min)
+  }
+  if (filters.max != null) {
+    parts.push('amount <= ?')
+    values.push(filters.max)
+  }
+  if (filters.tags && filters.tags.length) {
+    const placeholders = filters.tags.map(() => '?').join(',')
+    parts.push(`EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = entries.id AND et.tag_id IN (${placeholders}))`)
+    values.push(...filters.tags)
+  }
+  const q = (filters.q || '').trim()
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
+    parts.push(
+      `(title LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM entry_tags et JOIN tags tg ON tg.id = et.tag_id WHERE et.entry_id = entries.id AND tg.name LIKE ? ESCAPE '\\'))`,
+    )
+    values.push(like, like, like)
+  }
+  return { sql: parts.length ? ` AND ${parts.join(' AND ')}` : '', values }
+}
+
+function encodeCursor(row: EntryRow): string {
+  return `${row.date}|${row.created_at}|${row.id}`
+}
+
+function decodeCursor(cursor: string | null | undefined): { date: string; createdAt: string; id: string } | null {
+  if (!cursor) return null
+  const [date, createdAt, id] = cursor.split('|')
+  if (!date || !createdAt || !id) return null
+  return { date, createdAt, id }
+}
+
+async function countEntries(env: Env, userId: string, filters: LedgerFilters): Promise<number> {
+  const where = filterClause(filters)
+  const row = await env.DB.prepare(
+    `SELECT count(*) AS n FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}`,
+  )
+    .bind(userId, ...where.values)
+    .first<{ n: number }>()
+  return row?.n ?? 0
+}
+
+async function tagsFor(env: Env, entryIds: string[]): Promise<Map<string, string[]>> {
+  const links = new Map<string, string[]>()
+  if (!entryIds.length) return links
+  const placeholders = entryIds.map(() => '?').join(',')
+  const rows = await env.DB.prepare(`SELECT entry_id, tag_id FROM entry_tags WHERE entry_id IN (${placeholders})`)
+    .bind(...entryIds)
+    .all<{ entry_id: string; tag_id: string }>()
+  for (const row of rows.results) {
+    const list = links.get(row.entry_id)
+    if (list) list.push(row.tag_id)
+    else links.set(row.entry_id, [row.tag_id])
+  }
+  return links
+}
+
+/** One page of records, newest first. No limit means the whole list (older clients still ask that way). */
+async function loadEntries(
+  env: Env,
+  userId: string,
+  opts: PageOptions,
+): Promise<{ rows: EntryRow[]; nextCursor: string | null; total: number }> {
+  const filters = opts.filters ?? {}
+  const where = filterClause(filters)
+  const limit = opts.limit && opts.limit > 0 ? Math.min(Math.round(opts.limit), 500) : 0
+
+  if (!limit) {
+    const rows = await env.DB.prepare(
+      `SELECT ${ENTRY_COLUMNS} FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}
+        ORDER BY date DESC, created_at DESC, id DESC`,
+    )
+      .bind(userId, ...where.values)
+      .all<EntryRow>()
+    return { rows: rows.results, nextCursor: null, total: rows.results.length }
+  }
+
+  const cursor = decodeCursor(opts.cursor)
+  let cursorSql = ''
+  const cursorValues: unknown[] = []
+  if (cursor) {
+    cursorSql =
+      ' AND (date < ? OR (date = ? AND (created_at < ? OR (created_at = ? AND id < ?))))'
+    cursorValues.push(cursor.date, cursor.date, cursor.createdAt, cursor.createdAt, cursor.id)
+  }
+
+  const rows = await env.DB.prepare(
+    `SELECT ${ENTRY_COLUMNS} FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}${cursorSql}
+      ORDER BY date DESC, created_at DESC, id DESC LIMIT ?`,
+  )
+    .bind(userId, ...where.values, ...cursorValues, limit + 1)
+    .all<EntryRow>()
+
+  const page = rows.results.slice(0, limit)
+  const nextCursor = rows.results.length > limit ? encodeCursor(page[page.length - 1]) : null
+  const total = await countEntries(env, userId, filters)
+  return { rows: page, nextCursor, total }
+}
+
+async function loadTotals(env: Env, userId: string) {
+  let row = await env.DB.prepare(
+    'SELECT user_id, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
+  )
+    .bind(userId)
+    .first<TotalsRow>()
+  if (!row) {
+    await recomputeTotals(env, userId)
+    row = await env.DB.prepare(
+      'SELECT user_id, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
+    )
+      .bind(userId)
+      .first<TotalsRow>()
+  }
+  const incomeMaaser = row?.income_maaser ?? 0
+  const given = row?.given ?? 0
+  const allocated = row?.allocated ?? 0
+  const due = incomeMaaser - given
+  return {
+    due,
+    allocated,
+    unallocated: due - allocated,
+    given,
+    incomeMaaser,
+    plannedMaaser: row?.planned_maaser ?? 0,
+    count: row?.entry_count ?? 0,
+  }
+}
+
+/** Full recount from the records themselves; repairs the stored totals after any drift. */
+export async function recomputeTotals(env: Env, userId: string): Promise<void> {
+  const now = new Date().toISOString()
+  const agg = await env.DB.prepare(
+    `SELECT
+       IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS income_maaser,
+       IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'planned' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS planned_maaser,
+       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'confirmed' THEN amount ELSE 0 END), 0) AS given,
+       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'planned' THEN amount ELSE 0 END), 0) AS allocated,
+       count(*) AS entry_count
+     FROM entries WHERE user_id = ? AND deleted_at IS NULL`,
+  )
+    .bind(userId)
+    .first<{
+      income_maaser: number
+      planned_maaser: number
+      given: number
+      allocated: number
+      entry_count: number
+    }>()
+  await env.DB.prepare(
+    `INSERT INTO totals (user_id, income_maaser, planned_maaser, given, allocated, entry_count, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       income_maaser = excluded.income_maaser,
+       planned_maaser = excluded.planned_maaser,
+       given = excluded.given,
+       allocated = excluded.allocated,
+       entry_count = excluded.entry_count,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(
+      userId,
+      agg?.income_maaser ?? 0,
+      agg?.planned_maaser ?? 0,
+      agg?.given ?? 0,
+      agg?.allocated ?? 0,
+      agg?.entry_count ?? 0,
+      now,
+    )
+    .run()
+
+  const months = await env.DB.prepare(
+    `SELECT substr(date, 1, 7) AS month,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount ELSE 0 END), 0) AS donation,
+            count(*) AS entry_count
+       FROM entries WHERE user_id = ? AND deleted_at IS NULL GROUP BY month`,
+  )
+    .bind(userId)
+    .all<MonthRow>()
+  await env.DB.prepare('DELETE FROM month_totals WHERE user_id = ?').bind(userId).run()
+  const statements = months.results.map((m) =>
+    env.DB.prepare('INSERT INTO month_totals (user_id, month, income, donation, entry_count) VALUES (?, ?, ?, ?, ?)').bind(
+      userId,
+      m.month,
+      m.income,
+      m.donation,
+      m.entry_count,
+    ),
+  )
+  for (let i = 0; i < statements.length; i += 40) await env.DB.batch(statements.slice(i, i + 40))
+}
+
+export async function recomputeAllTotals(env: Env): Promise<void> {
+  const users = await env.DB.prepare('SELECT id FROM users').all<{ id: string }>()
+  for (const user of users.results) await recomputeTotals(env, user.id)
+}
+
+async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
+  const [user, settings, tags, series, totals] = await Promise.all([
     env.DB.prepare('SELECT id, email, name, picture FROM users WHERE id = ?').bind(userId).first<{
       id: string
       email: string
@@ -280,46 +536,22 @@ async function loadState(env: Env, userId: string) {
       color: string
     }>(),
     env.DB.prepare(
-      `SELECT id, kind, amount, date, status, title, note, rate_bp, maaser, series_id, created_at, updated_at
-         FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY date DESC, created_at DESC`,
-    )
-      .bind(userId)
-      .all<EntryRow>(),
-    env.DB.prepare(
       `SELECT id, kind, amount, title, note, freq, interval_n, weekday, day_of_month, start_date, end_date,
               active, status, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? ORDER BY created_at DESC`,
     )
       .bind(userId)
       .all<SeriesRow>(),
+    loadTotals(env, userId),
   ])
 
-  const entryIds = entries.results.map((e) => e.id)
-  const tagLinks = new Map<string, string[]>()
-  if (entryIds.length) {
-    const placeholders = entryIds.map(() => '?').join(',')
-    const links = await env.DB.prepare(`SELECT entry_id, tag_id FROM entry_tags WHERE entry_id IN (${placeholders})`)
-      .bind(...entryIds)
-      .all<{ entry_id: string; tag_id: string }>()
-    for (const row of links.results) {
-      const list = tagLinks.get(row.entry_id)
-      if (list) list.push(row.tag_id)
-      else tagLinks.set(row.entry_id, [row.tag_id])
-    }
-  }
-
-  const seriesIds = series.results.map((s) => s.id)
-  const seriesLinks = new Map<string, string[]>()
-  if (seriesIds.length) {
-    const placeholders = seriesIds.map(() => '?').join(',')
-    const links = await env.DB.prepare(`SELECT series_id, tag_id FROM series_tags WHERE series_id IN (${placeholders})`)
-      .bind(...seriesIds)
-      .all<{ series_id: string; tag_id: string }>()
-    for (const row of links.results) {
-      const list = seriesLinks.get(row.series_id)
-      if (list) list.push(row.tag_id)
-      else seriesLinks.set(row.series_id, [row.tag_id])
-    }
-  }
+  const page = await loadEntries(env, userId, opts)
+  const entryTags = await tagsFor(env, page.rows.map((e) => e.id))
+  const seriesLinks = await seriesTagsFor(env, series.results.map((s) => s.id))
+  const months = await env.DB.prepare(
+    'SELECT month, income, donation, entry_count FROM month_totals WHERE user_id = ? ORDER BY month DESC',
+  )
+    .bind(userId)
+    .all<MonthRow>()
 
   const today = iso(new Date())
   return {
@@ -333,21 +565,16 @@ async function loadState(env: Env, userId: string) {
       },
     },
     tags: tags.results,
-    entries: entries.results.map((e) => ({
-      id: e.id,
-      kind: e.kind,
-      amount: e.amount,
-      date: e.date,
-      status: e.status,
-      title: e.title,
-      note: e.note,
-      rateBp: e.rate_bp,
-      maaser: e.maaser,
-      seriesId: e.series_id,
-      tagIds: tagLinks.get(e.id) ?? [],
-      createdAt: e.created_at,
-      updatedAt: e.updated_at,
+    totals,
+    months: months.results.map((m) => ({
+      month: m.month,
+      income: m.income,
+      donation: m.donation,
+      net: m.income - m.donation,
+      count: m.entry_count,
     })),
+    page: { nextCursor: page.nextCursor, total: page.total },
+    entries: page.rows.map((e) => mapEntry(e, entryTags.get(e.id) ?? [])),
     series: series.results.map((s) => {
       const next = nextOccurrence(s, today)
       return {
@@ -370,6 +597,40 @@ async function loadState(env: Env, userId: string) {
         tagIds: seriesLinks.get(s.id) ?? [],
       }
     }),
+  }
+}
+
+async function seriesTagsFor(env: Env, seriesIds: string[]): Promise<Map<string, string[]>> {
+  const links = new Map<string, string[]>()
+  if (!seriesIds.length) return links
+  const placeholders = seriesIds.map(() => '?').join(',')
+  const rows = await env.DB.prepare(`SELECT series_id, tag_id FROM series_tags WHERE series_id IN (${placeholders})`)
+    .bind(...seriesIds)
+    .all<{ series_id: string; tag_id: string }>()
+  for (const row of rows.results) {
+    const list = links.get(row.series_id)
+    if (list) list.push(row.tag_id)
+    else links.set(row.series_id, [row.tag_id])
+  }
+  return links
+}
+
+/** Reads the list filters from the query string; shared by /state and /entries. */
+function parseFilters(url: URL): LedgerFilters {
+  const params = url.searchParams
+  const kind = params.get('kind')
+  const status = params.get('status')
+  const min = params.get('min')
+  const max = params.get('max')
+  return {
+    kind: kind === 'income' || kind === 'donation' ? kind : null,
+    status: status === 'confirmed' || status === 'planned' ? status : null,
+    tags: params.getAll('tag').filter(Boolean),
+    q: params.get('q') ?? '',
+    from: params.get('from') || null,
+    to: params.get('to') || null,
+    min: min != null && min !== '' && Number.isFinite(Number(min)) ? Math.round(Number(min)) : null,
+    max: max != null && max !== '' && Number.isFinite(Number(max)) ? Math.round(Number(max)) : null,
   }
 }
 
@@ -499,7 +760,35 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === '/state' && method === 'GET') {
     await materialise(env, userId)
-    return json(await loadState(env, userId))
+    const limit = url.searchParams.get('limit')
+    const opts: PageOptions = {
+      limit: limit != null && limit !== '' && Number.isFinite(Number(limit)) ? Number(limit) : null,
+      cursor: url.searchParams.get('cursor'),
+      filters: parseFilters(url),
+    }
+    return json(await loadState(env, userId, opts))
+  }
+
+  if (path === '/entries' && method === 'GET') {
+    const limitParam = url.searchParams.get('limit')
+    const limit = limitParam != null && limitParam !== '' && Number.isFinite(Number(limitParam)) ? Number(limitParam) : 50
+    const filters = parseFilters(url)
+    const page = await loadEntries(env, userId, { limit, cursor: url.searchParams.get('cursor'), filters })
+    const tags = await tagsFor(env, page.rows.map((e) => e.id))
+    return json({
+      entries: page.rows.map((e) => mapEntry(e, tags.get(e.id) ?? [])),
+      nextCursor: page.nextCursor,
+      total: page.total,
+    })
+  }
+
+  if (path === '/totals' && method === 'GET') {
+    return json(await loadTotals(env, userId))
+  }
+
+  if (path === '/recompute' && method === 'POST') {
+    await recomputeTotals(env, userId)
+    return json(await loadTotals(env, userId))
   }
 
   if (path === '/settings' && method === 'PATCH') {

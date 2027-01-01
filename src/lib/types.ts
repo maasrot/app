@@ -56,11 +56,48 @@ export interface Settings {
   profile: Profile
 }
 
+export interface Totals {
+  due: number
+  allocated: number
+  unallocated: number
+  given: number
+  incomeMaaser: number
+  plannedMaaser: number
+  count: number
+}
+
+export interface MonthSummary {
+  month: string
+  income: number
+  donation: number
+  net: number
+  count: number
+}
+
+export interface PageInfo {
+  nextCursor: string | null
+  total: number
+}
+
 export interface State {
   settings: Settings
   tags: Tag[]
   entries: Entry[]
   series: Series[]
+  totals: Totals
+  months: MonthSummary[]
+  page: PageInfo
+}
+
+export interface QueryFilters {
+  q?: string
+  kind?: 'all' | Kind
+  status?: 'all' | Status
+  tags?: string[]
+  from?: string
+  to?: string
+  min?: string
+  max?: string
 }
 
 export interface EntryInput {

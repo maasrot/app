@@ -49,14 +49,60 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T
 }
 
+// two renders asking for the same list share one request
+const inflight = new Map<string, Promise<unknown>>()
+function dedupe<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const existing = inflight.get(key) as Promise<T> | undefined
+  if (existing) return existing
+  const promise = run().finally(() => inflight.delete(key))
+  inflight.set(key, promise)
+  return promise
+}
+
 const post = <T,>(path: string, body: unknown) => request<T>(path, { method: 'POST', body: JSON.stringify(body) })
 const patch = <T,>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 const del = <T,>(path: string) => request<T>(path, { method: 'DELETE' })
 
+export interface ListQuery {
+  limit?: number
+  cursor?: string | null
+  q?: string
+  kind?: string
+  status?: string
+  tags?: string[]
+  from?: string
+  to?: string
+  min?: string
+  max?: string
+}
+
+function listParams(o: ListQuery): string {
+  const p = new URLSearchParams()
+  if (o.limit) p.set('limit', String(o.limit))
+  if (o.cursor) p.set('cursor', o.cursor)
+  if (o.q) p.set('q', o.q)
+  if (o.kind && o.kind !== 'all') p.set('kind', o.kind)
+  if (o.status && o.status !== 'all') p.set('status', o.status)
+  for (const t of o.tags ?? []) p.append('tag', t)
+  if (o.from) p.set('from', o.from)
+  if (o.to) p.set('to', o.to)
+  if (o.min) p.set('min', o.min)
+  if (o.max) p.set('max', o.max)
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export interface EntryPage {
+  entries: Entry[]
+  nextCursor: string | null
+  total: number
+}
+
 export const api = {
   authGoogle: (credential: string) => post<{ token: string; state: State }>('/auth/google', { credential }),
   authDev: () => post<{ token: string; state: State }>('/auth/dev', {}),
-  state: () => request<State>('/state'),
+  state: (query: ListQuery = {}) => dedupe(`/state${listParams(query)}`, () => request<State>(`/state${listParams(query)}`)),
+  entries: (query: ListQuery) => dedupe(`/entries${listParams(query)}`, () => request<EntryPage>(`/entries${listParams(query)}`)),
   createEntry: (input: EntryInput) => post<Entry>('/entries', input),
   updateEntry: (id: string, input: Partial<EntryInput>) => patch<Entry>(`/entries/${id}`, input),
   deleteEntry: (id: string) => del<{ ok: true }>(`/entries/${id}`),

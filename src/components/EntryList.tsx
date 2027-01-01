@@ -7,9 +7,11 @@ interface Props {
   tags: Tag[]
   currency: string
   onSelect: (entry: Entry) => void
+  /** Month subtotal: the server's figure unless a filter is narrowing the list. */
+  monthNet: (month: string, loaded: Entry[]) => number
 }
 
-export default function EntryList({ entries, tags, currency, onSelect }: Props) {
+export default function EntryList({ entries, tags, currency, onSelect, monthNet }: Props) {
   const tagName = new Map(tags.map((t) => [t.id, t.name]))
   const groups = new Map<string, Entry[]>()
   for (const e of entries) {
@@ -33,8 +35,7 @@ export default function EntryList({ entries, tags, currency, onSelect }: Props) 
     <div>
       {keys.map((key) => {
         const list = groups.get(key)!
-        let net = 0
-        for (const e of list) net += e.kind === 'income' ? e.amount : -e.amount
+        const net = monthNet(key, list)
         return (
           <section className="month" key={key}>
             <div className="month-head">

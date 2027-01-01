@@ -1,4 +1,4 @@
-import type { Entry } from './types'
+import type { Totals } from './types'
 
 export interface Summary {
   due: number
@@ -9,21 +9,14 @@ export interface Summary {
   expectedMaaser: number
 }
 
-export function summarise(entries: Entry[]): Summary {
-  let incomeMaaser = 0
-  let expectedMaaser = 0
-  let given = 0
-  let allocated = 0
-  for (const e of entries) {
-    if (e.kind === 'income') {
-      const m = e.maaser ?? 0
-      if (e.status === 'confirmed') incomeMaaser += m
-      else expectedMaaser += m
-    } else {
-      if (e.status === 'confirmed') given += e.amount
-      else allocated += e.amount
-    }
+/** The server keeps these; the page just shows them. */
+export function summaryFromTotals(t: Totals): Summary {
+  return {
+    due: t.due,
+    allocated: t.allocated,
+    unallocated: t.unallocated,
+    given: t.given,
+    incomeMaaser: t.incomeMaaser,
+    expectedMaaser: t.plannedMaaser,
   }
-  const due = incomeMaaser - given
-  return { due, allocated, unallocated: due - allocated, given, incomeMaaser, expectedMaaser }
 }
