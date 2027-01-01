@@ -581,6 +581,18 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
   }))
 }
 
+/** Keeps a record's tags to the account that owns them. */
+async function ownedTagIds(env: Env, userId: string, tagIds: string[]): Promise<string[]> {
+  const wanted = tagIds.filter(Boolean)
+  if (!wanted.length) return []
+  const placeholders = wanted.map(() => '?').join(',')
+  const rows = await env.DB.prepare(`SELECT id FROM tags WHERE user_id = ? AND id IN (${placeholders})`)
+    .bind(userId, ...wanted)
+    .all<{ id: string }>()
+  const keep = new Set(rows.results.map((r) => r.id))
+  return wanted.filter((id) => keep.has(id))
+}
+
 async function currencyList(env: Env, userId: string, primary: string) {
   const rows = await env.DB.prepare('SELECT code FROM currencies WHERE user_id = ? ORDER BY code').bind(userId).all<{ code: string }>()
   const codes = rows.results.map((r) => r.code)
@@ -950,7 +962,10 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === '/auth/dev' && method === 'POST') {
     if (env.DEV_AUTH !== '1') return fail('Not available.', 404)
-    const email = (env.ALLOWED_EMAILS || 'dev@localhost').split(',')[0].trim()
+    const body = (await request.json().catch(() => ({}))) as { email?: string }
+    const allowedDev = (env.ALLOWED_EMAILS || 'dev@localhost').split(',').map((s) => s.trim()).filter(Boolean)
+    const wanted = (body.email || '').trim()
+    const email = wanted && (allowedDev.length === 0 || allowedDev.includes(wanted)) ? wanted : allowedDev[0]
     const userId = await ensureUser(env, { sub: 'dev', email, name: 'Dev', picture: '' })
     const token = await signSession(
       { sub: userId, email, exp: Math.floor(Date.now() / 1000) + 30 * 24 * 3600 },
@@ -1101,6 +1116,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
     const fx = code === primary ? 1 : Number(body.rate)
     if (code !== primary && !(fx > 0)) return fail(`Enter the rate from ${code} to ${primary}.`)
     const amountPrimary = convertToPrimary(Math.round(body.amount), code, primary, fx)
+    const tagIds = await ownedTagIds(env, userId, body.tagIds ?? [])
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     const maaser = body.kind === 'income' ? Math.round((amountPrimary * rate) / 10000) : null
@@ -1125,12 +1141,12 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         now,
         now,
       ),
-      ...(body.tagIds ?? []).map((tagId) =>
+      ...tagIds.map((tagId) =>
         env.DB.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)').bind(id, tagId),
       ),
     ])
     const created = await env.DB.prepare('SELECT * FROM entries WHERE id = ?').bind(id).first<EntryRow>()
-    return json(mapEntry(created!, body.tagIds ?? []))
+    return json(mapEntry(created!, tagIds))
   }
 
   const entryMatch = path.match(/^\/entries\/([\w-]+)$/)
@@ -1191,8 +1207,9 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       ),
     ]
     if (body.tagIds) {
+      const owned = await ownedTagIds(env, userId, body.tagIds)
       statements.push(env.DB.prepare('DELETE FROM entry_tags WHERE entry_id = ?').bind(id))
-      for (const tagId of body.tagIds) {
+      for (const tagId of owned) {
         statements.push(env.DB.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)').bind(id, tagId))
       }
     }
