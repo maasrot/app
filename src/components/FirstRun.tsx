@@ -6,8 +6,9 @@ import { api } from '../lib/api'
 const COMMON = ['ILS', 'USD', 'GBP', 'EUR', 'CAD', 'AUD']
 
 /** The one thing a new account must decide before anything else: its primary currency. */
-export default function FirstRun({ onDone }: { onDone: () => Promise<void> | void }) {
-  const [code, setCode] = useState('')
+export default function FirstRun({ initial, onDone }: { initial: string; onDone: () => Promise<void> | void }) {
+  // the account already has a primary currency; show it as the answer, so one tap confirms it
+  const [code, setCode] = useState(initial || 'ILS')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -46,7 +47,6 @@ export default function FirstRun({ onDone }: { onDone: () => Promise<void> | voi
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
           maxLength={3}
-          placeholder="ILS"
           style={{ textTransform: 'uppercase', letterSpacing: 2 }}
           autoFocus
         />
@@ -69,7 +69,7 @@ export default function FirstRun({ onDone }: { onDone: () => Promise<void> | voi
         </div>
       ) : null}
       <button className="btn primary" disabled={busy || code.length !== 3} onClick={() => void save(code)}>
-        {busy ? 'Saving…' : 'Use this currency'}
+        {busy ? 'Saving…' : `Use ${symbolFor(code)} ${code}`}
       </button>
     </Sheet>
   )

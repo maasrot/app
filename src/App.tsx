@@ -289,9 +289,21 @@ export default function App() {
 
   const saveEntry = useCallback(
     async (input: EntryInput) => {
-      if (sheet?.type === 'entry' && sheet.entry) await api.updateEntry(sheet.entry.id, input)
-      else await api.createEntry(input)
+      if (sheet?.type === 'entry' && sheet.entry) {
+        await api.updateEntry(sheet.entry.id, input)
+        await refresh()
+        return
+      }
+      const created = await api.createEntry(input)
       await refresh()
+      // a wrong amount is easy to type; offer the same undo the delete path has
+      setToast({
+        message: 'Added',
+        actionLabel: 'Undo',
+        onAction: () => {
+          void api.deleteEntry(created.id).then(refresh)
+        },
+      })
     },
     [sheet, refresh],
   )
@@ -592,6 +604,7 @@ export default function App() {
 
       {!invite && view === 'home' && !state.settings.currencyChosen && state.totals.count === 0 ? (
         <FirstRun
+          initial={state.settings.currency}
           onDone={async () => {
             await refresh()
           }}
