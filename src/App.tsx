@@ -108,18 +108,28 @@ export default function App() {
     return next
   }, [key, query, accountId])
 
-  const switchAccount = useCallback(
-    (id: string | null) => {
-      if (id) localStorage.setItem('maasrot.account', id)
-      else localStorage.removeItem('maasrot.account')
-      pages.current.clear()
-      setActiveAccount(id)
-      setAccountId(id)
-      setPickerOpen(false)
-      setView('home')
-    },
-    [],
-  )
+  const switchAccount = useCallback(async (id: string | null) => {
+    if (id) localStorage.setItem('maasrot.account', id)
+    else localStorage.removeItem('maasrot.account')
+    pages.current.clear()
+    setActiveAccount(id)
+    setAccountId(id)
+    setPickerOpen(false)
+    setView('home')
+    setQ('')
+    setKind('all')
+    setStatus('all')
+    setFilters(emptyFilters)
+    try {
+      const next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
+      const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months }
+      pages.current.set(queryKey(EMPTY_QUERY), first)
+      setState(next)
+      setList({ key: queryKey(EMPTY_QUERY), ...first, loading: false })
+    } catch {
+      /* the picker stays closed and the next load will pick it up */
+    }
+  }, [])
 
   const signOut = useCallback(() => {
     setToken(null)
@@ -551,7 +561,7 @@ export default function App() {
         />
       ) : null}
 
-      {!state.settings.currencyChosen && state.totals.count === 0 ? (
+      {!invite && view === 'home' && !state.settings.currencyChosen && state.totals.count === 0 ? (
         <FirstRun
           onDone={async () => {
             await refresh()
@@ -569,7 +579,7 @@ export default function App() {
               <button
                 className="btn ghost"
                 style={{ width: '100%', justifyContent: 'space-between', display: 'flex' }}
-                onClick={() => switchAccount(null)}
+                onClick={() => void switchAccount(null)}
               >
                 <span>{state.accounts.own.name || state.accounts.own.email}</span>
                 <span className="small">{state.accounts.active === state.accounts.own.id ? 'current' : ''}</span>
@@ -580,10 +590,13 @@ export default function App() {
                 key={a.id}
                 className="btn ghost"
                 style={{ width: '100%', justifyContent: 'space-between', display: 'flex' }}
-                onClick={() => switchAccount(a.id)}
+                onClick={() => void switchAccount(a.id)}
               >
-                <span>{a.name || a.email}</span>
-                <span className="small">{state.accounts.active === a.id ? 'current' : 'shared'}</span>
+                <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                  <span>{a.name || a.email}</span>
+                  <span className="small">shared by {a.email}</span>
+                </span>
+                <span className="small">{state.accounts.active === a.id ? 'current' : ''}</span>
               </button>
             ))}
           </div>
@@ -600,7 +613,7 @@ export default function App() {
           onAccepted={async (accountId) => {
             setInvite(null)
             history.replaceState(null, '', window.location.pathname + window.location.search)
-            switchAccount(accountId)
+            await switchAccount(accountId)
           }}
         />
       ) : null}

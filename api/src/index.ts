@@ -968,7 +968,7 @@ export function corsHeaders(env: Env, origin: string | null): Record<string, str
   const ok = origin && (allowed.includes(origin) || allowed.includes('*'))
   return {
     'access-control-allow-origin': ok ? origin! : allowed[0] ?? '*',
-    'access-control-allow-headers': 'content-type, authorization',
+    'access-control-allow-headers': 'content-type, authorization, x-account-id',
     'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'access-control-max-age': '86400',
     vary: 'origin',
