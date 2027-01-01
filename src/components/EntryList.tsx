@@ -49,7 +49,13 @@ export default function EntryList({ entries, tags, currency, onSelect, monthNet 
                   <span className="row-title">{e.title || (e.kind === 'income' ? 'Income' : 'Donation')}</span>
                   <span className={`amount num ${e.kind}${e.status === 'planned' ? ' planned' : ''}`}>
                     {e.kind === 'donation' ? '−' : ''}
-                    {money(e.amount, currency)}
+                    {money(e.amountPrimary ?? e.amount, currency)}
+                    {e.currency && e.currency !== currency ? (
+                      <span className="small" style={{ display: 'block', fontSize: 11, opacity: 0.6, fontWeight: 400 }}>
+                        {e.kind === 'donation' ? '−' : ''}
+                        {money(e.amount, e.currency)}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="row-meta">
                     <span>{shortDate(e.date)}</span>

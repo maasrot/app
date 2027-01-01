@@ -401,6 +401,8 @@ export default function App() {
             settings={state.settings}
             summary={summary}
             tags={state.tags}
+            currencies={state.currencies}
+            onCurrencies={(next) => setState((prev) => (prev ? { ...prev, currencies: next } : prev))}
             onSaveRate={saveRate}
             onSignOut={signOut}
           />
@@ -461,6 +463,7 @@ export default function App() {
           defaultKind={sheet.kind}
           rateBp={state.settings.rateBp}
           currency={currency}
+          currencies={state.currencies}
           tags={state.tags}
           onSave={saveEntry}
           onDelete={sheet.entry ? () => deleteEntry(sheet.entry!) : undefined}

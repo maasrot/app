@@ -33,34 +33,85 @@ export function monthLabel(key: string): string {
   return `${MONTHS_LONG[m - 1]} ${y}`
 }
 
-export function moneyParts(cents: number, currency = 'ILS') {
-  const neg = cents < 0
-  const abs = Math.abs(Math.round(cents))
-  const whole = Math.floor(abs / 100)
-  const frac = String(abs % 100).padStart(2, '0')
-  const symbol = currency === 'ILS' ? '₪' : currency
-  return { neg, symbol, whole: whole.toLocaleString('en-US'), frac }
+const dpCache = new Map<string, number>()
+const symbolCache = new Map<string, string>()
+
+/** Minor-unit exponent for a currency: yen has none, most have two. */
+export function decimalsFor(code: string): number {
+  const c = (code || 'ILS').toUpperCase()
+  const hit = dpCache.get(c)
+  if (hit != null) return hit
+  let dp = 2
+  try {
+    dp = new Intl.NumberFormat('en', { style: 'currency', currency: c }).resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    dp = 2
+  }
+  dpCache.set(c, dp)
+  return dp
 }
 
-export function money(cents: number, currency = 'ILS'): string {
-  const { neg, symbol, whole, frac } = moneyParts(cents, currency)
-  return `${neg ? '−' : ''}${symbol}${whole}.${frac}`
+export function symbolFor(code: string): string {
+  const c = (code || 'ILS').toUpperCase()
+  const hit = symbolCache.get(c)
+  if (hit) return hit
+  let symbol = c
+  try {
+    const parts = new Intl.NumberFormat('en', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol' }).formatToParts(0)
+    symbol = parts.find((p) => p.type === 'currency')?.value ?? c
+  } catch {
+    symbol = c
+  }
+  symbolCache.set(c, symbol)
+  return symbol
 }
 
-export function signed(cents: number, kind: 'income' | 'donation', currency = 'ILS'): string {
-  return `${kind === 'donation' ? '−' : ''}${money(Math.abs(cents), currency)}`
+export function moneyParts(minor: number, currency = 'ILS') {
+  const dp = decimalsFor(currency)
+  const neg = minor < 0
+  const abs = Math.abs(Math.round(minor))
+  const scale = 10 ** dp
+  const whole = Math.floor(abs / scale)
+  const frac = dp ? String(abs % scale).padStart(dp, '0') : ''
+  return { neg, symbol: symbolFor(currency), whole: whole.toLocaleString('en-US'), frac }
 }
 
-export function amountInput(cents: number): string {
-  return (cents / 100).toFixed(2).replace(/\.00$/, '')
+export function money(minor: number, currency = 'ILS'): string {
+  const dp = decimalsFor(currency)
+  const value = minor / 10 ** dp
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: dp,
+      maximumFractionDigits: dp,
+    })
+      .format(value)
+      .replace('-', '−')
+  } catch {
+    const { neg, symbol, whole, frac } = moneyParts(minor, currency)
+    return `${neg ? '−' : ''}${symbol}${whole}${frac ? '.' + frac : ''}`
+  }
 }
 
-export function parseAmount(text: string): number | null {
+export function signed(minor: number, kind: 'income' | 'donation', currency = 'ILS'): string {
+  return `${kind === 'donation' ? '−' : ''}${money(Math.abs(minor), currency)}`
+}
+
+export function amountInput(minor: number, currency = 'ILS'): string {
+  const dp = decimalsFor(currency)
+  const value = (minor / 10 ** dp).toFixed(dp)
+  return dp ? value.replace(/0+$/, '').replace(/\.$/, '') : value
+}
+
+export function parseAmount(text: string, currency = 'ILS'): number | null {
+  const dp = decimalsFor(currency)
   const cleaned = text.replace(/[^\d.,-]/g, '').replace(/,/g, '')
   if (!cleaned) return null
   const value = Number(cleaned)
-  if (!isFinite(value)) return null
-  return Math.round(value * 100)
+  if (!Number.isFinite(value)) return null
+  return Math.round(value * 10 ** dp)
 }
 
 export function percent(bp: number): string {

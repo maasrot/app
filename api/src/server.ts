@@ -14,13 +14,37 @@ mkdirSync(dirname(dbPath), { recursive: true })
 const db = new Database(dbPath)
 db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
+// columns added after a deploy; CREATE TABLE IF NOT EXISTS leaves older databases alone,
+// so they have to exist before the schema's triggers are created
+const hasTable = (name: string) =>
+  Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
+const columnsOf = (name: string) => (db.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[]).map((c) => c.name)
+
+if (hasTable('entries')) {
+  const entryColumns = columnsOf('entries')
+  if (!entryColumns.includes('currency')) db.exec("ALTER TABLE entries ADD COLUMN currency TEXT NOT NULL DEFAULT ''")
+  if (!entryColumns.includes('rate')) db.exec('ALTER TABLE entries ADD COLUMN rate REAL NOT NULL DEFAULT 1')
+  if (!entryColumns.includes('amount_primary')) db.exec('ALTER TABLE entries ADD COLUMN amount_primary INTEGER NOT NULL DEFAULT 0')
+}
+
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
 
-// columns added after the first deploy; CREATE TABLE IF NOT EXISTS leaves older databases alone
-const seriesColumns = db.prepare('PRAGMA table_info(series)').all() as { name: string }[]
-if (!seriesColumns.some((c) => c.name === 'status')) {
-  db.exec("ALTER TABLE series ADD COLUMN status TEXT NOT NULL DEFAULT 'planned'")
+if (hasTable('series')) {
+  const seriesColumns = columnsOf('series')
+  if (!seriesColumns.includes('status')) {
+    db.exec("ALTER TABLE series ADD COLUMN status TEXT NOT NULL DEFAULT 'planned'")
+  }
 }
+
+// older records were all in the account's primary currency at a rate of one
+db.exec(`
+  UPDATE entries
+     SET currency = IFNULL((SELECT s.currency FROM settings s WHERE s.user_id = entries.user_id), 'ILS')
+   WHERE currency = '';
+  UPDATE entries SET amount_primary = amount WHERE amount_primary = 0;
+  INSERT OR IGNORE INTO currencies (user_id, code, created_at)
+    SELECT user_id, currency, datetime('now') FROM settings;
+`)
 
 const env: Env = {
   DB: d1FromSqlite(db),

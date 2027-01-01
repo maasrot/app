@@ -25,6 +25,9 @@ interface EntryRow {
   note: string
   rate_bp: number | null
   maaser: number | null
+  currency: string
+  rate: number
+  amount_primary: number
   series_id: string | null
   created_at: string
   updated_at: string
@@ -47,6 +50,78 @@ interface SeriesRow {
   rate_mode: 'current' | 'fixed'
   rate_bp: number | null
   last_generated: string | null
+}
+
+/* ------------------------------------------------------------------ */
+/* currencies                                                          */
+/* ------------------------------------------------------------------ */
+
+const dpCache = new Map<string, number>()
+
+/** Minor-unit exponent for a currency: yen has none, most have two. */
+function decimals(code: string): number {
+  const c = (code || 'ILS').toUpperCase()
+  const hit = dpCache.get(c)
+  if (hit != null) return hit
+  let dp = 2
+  try {
+    const n = new Intl.NumberFormat('en', { style: 'currency', currency: c }).resolvedOptions()
+    dp = n.maximumFractionDigits ?? 2
+  } catch {
+    dp = 2
+  }
+  dpCache.set(c, dp)
+  return dp
+}
+
+let isoCurrencies: Set<string> | null = null
+
+function isCurrencyCode(code: string): boolean {
+  const c = (code || '').toUpperCase()
+  if (!/^[A-Z]{3}$/.test(c)) return false
+  if (!isoCurrencies) {
+    try {
+      const list = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('currency')
+      isoCurrencies = new Set(list && list.length ? list : [])
+    } catch {
+      isoCurrencies = new Set()
+    }
+  }
+  if (isoCurrencies.size) return isoCurrencies.has(c)
+  try {
+    new Intl.NumberFormat('en', { style: 'currency', currency: c })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** An amount in one currency, expressed in the primary's minor units at the given rate. */
+function convertToPrimary(amountMinor: number, code: string, primary: string, rate: number): number {
+  if (code === primary) return Math.round(amountMinor)
+  const major = amountMinor / 10 ** decimals(code)
+  return Math.round(major * rate * 10 ** decimals(primary))
+}
+
+/** Rates come from Frankfurter (ECB reference rates) when RATE_SOURCE says so. */
+async function lookupRate(from: string, to: string, date?: string | null): Promise<{ rate: number | null; date: string | null; source: string }> {
+  const source = (typeof process !== 'undefined' && process.env?.RATE_SOURCE) || 'manual'
+  const base = from.toUpperCase()
+  const quote = to.toUpperCase()
+  if (base === quote) return { rate: 1, date: date ?? iso(new Date()), source: 'same' }
+  if (source !== 'frankfurter') return { rate: null, date: null, source: 'manual' }
+  try {
+    const qs = new URLSearchParams({ base, quotes: quote })
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) qs.set('date', date)
+    const res = await fetch(`https://api.frankfurter.dev/v2/rates?${qs.toString()}`)
+    if (!res.ok) return { rate: null, date: null, source: 'frankfurter' }
+    const rows = (await res.json()) as { date?: string; base?: string; quote?: string; rate?: number }[]
+    const row = Array.isArray(rows) ? rows.find((r) => (r.quote ?? '').toUpperCase() === quote) : undefined
+    const rate = row?.rate
+    return { rate: typeof rate === 'number' && rate > 0 ? rate : null, date: row?.date ?? null, source: 'frankfurter' }
+  } catch {
+    return { rate: null, date: null, source: 'frankfurter' }
+  }
 }
 
 interface Claims {
@@ -258,6 +333,7 @@ async function ensureUser(env: Env, claims: Claims): Promise<string> {
       'ILS',
       now,
     ),
+    env.DB.prepare('INSERT OR IGNORE INTO currencies (user_id, code, created_at) VALUES (?, ?, ?)').bind(id, 'ILS', now),
   ])
   return id
 }
@@ -296,7 +372,7 @@ interface PageOptions {
 }
 
 const ENTRY_COLUMNS =
-  'id, kind, amount, date, status, title, note, rate_bp, maaser, series_id, created_at, updated_at'
+  'id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate, amount_primary, series_id, created_at, updated_at'
 
 /** SQL for the filter set the list is showing. Values come back in the same order. */
 function filterClause(filters: LedgerFilters): { sql: string; values: unknown[] } {
@@ -425,8 +501,8 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
   const where = filterClause(filters)
   const rows = await env.DB.prepare(
     `SELECT substr(date, 1, 7) AS month,
-            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
-            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount ELSE 0 END), 0) AS donation,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount_primary ELSE 0 END), 0) AS donation,
             count(*) AS entry_count
        FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}
        GROUP BY month ORDER BY month DESC`,
@@ -440,6 +516,13 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
     net: m.income - m.donation,
     count: m.entry_count,
   }))
+}
+
+async function currencyList(env: Env, userId: string, primary: string) {
+  const rows = await env.DB.prepare('SELECT code FROM currencies WHERE user_id = ? ORDER BY code').bind(userId).all<{ code: string }>()
+  const codes = rows.results.map((r) => r.code)
+  if (!codes.includes(primary)) codes.unshift(primary)
+  return { primary, codes: codes.filter((c) => c === primary || c !== primary) }
 }
 
 async function loadTotals(env: Env, userId: string) {
@@ -478,8 +561,8 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
     `SELECT
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS income_maaser,
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'planned' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS planned_maaser,
-       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'confirmed' THEN amount ELSE 0 END), 0) AS given,
-       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'planned' THEN amount ELSE 0 END), 0) AS allocated,
+       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS given,
+       IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'planned' THEN amount_primary ELSE 0 END), 0) AS allocated,
        count(*) AS entry_count
      FROM entries WHERE user_id = ? AND deleted_at IS NULL`,
   )
@@ -515,8 +598,8 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
 
   const months = await env.DB.prepare(
     `SELECT substr(date, 1, 7) AS month,
-            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
-            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount ELSE 0 END), 0) AS donation,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount_primary ELSE 0 END), 0) AS donation,
             count(*) AS entry_count
        FROM entries WHERE user_id = ? AND deleted_at IS NULL GROUP BY month`,
   )
@@ -602,6 +685,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
       },
     },
     tags: tags.results,
+    currencies: await currencyList(env, userId, settings?.currency ?? 'ILS'),
     totals,
     months,
     page: { nextCursor: page.nextCursor, total: page.total },
@@ -682,10 +766,11 @@ async function materialise(env: Env, userId: string): Promise<void> {
 
   if (!series.results.length) return
 
-  const settings = await env.DB.prepare('SELECT rate_bp FROM settings WHERE user_id = ?')
+  const settings = await env.DB.prepare('SELECT rate_bp, currency FROM settings WHERE user_id = ?')
     .bind(userId)
-    .first<{ rate_bp: number }>()
+    .first<{ rate_bp: number; currency: string }>()
   const currentRate = settings?.rate_bp ?? 1000
+  const primary = settings?.currency ?? 'ILS'
 
   for (const s of series.results) {
     const from = s.last_generated ? addDays(s.last_generated, 1) : s.start_date
@@ -702,9 +787,9 @@ async function materialise(env: Env, userId: string): Promise<void> {
     const statements = dates.map((date) => {
       const maaser = s.kind === 'income' ? Math.round((s.amount * rate) / 10000) : null
       return env.DB.prepare(
-        `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, series_id,
-                              occurrence_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate,
+                              amount_primary, series_id, occurrence_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT DO NOTHING`,
       ).bind(
         crypto.randomUUID(),
@@ -717,6 +802,9 @@ async function materialise(env: Env, userId: string): Promise<void> {
         s.note,
         s.kind === 'income' ? rate : null,
         maaser,
+        primary,
+        1,
+        s.amount,
         s.id,
         date,
         now,
@@ -832,11 +920,54 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       await env.DB.prepare('UPDATE settings SET rate_bp = ?, updated_at = ? WHERE user_id = ?').bind(rate, now, userId).run()
     }
     if (body.currency) {
-      await env.DB.prepare('UPDATE settings SET currency = ?, updated_at = ? WHERE user_id = ?')
-        .bind(body.currency, now, userId)
-        .run()
+      // the primary is fixed: changing it would need every record re-based at its own historical rate
+      return fail('Your primary currency cannot be changed.', 403)
     }
     return json({ ok: true })
+  }
+
+  if (path === '/currencies' && method === 'GET') {
+    const row = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    return json(await currencyList(env, userId, row?.currency ?? 'ILS'))
+  }
+
+  if (path === '/currencies' && method === 'POST') {
+    const body = (await request.json()) as { code?: string }
+    const code = (body.code || '').toUpperCase()
+    if (!isCurrencyCode(code)) return fail('Unknown currency.')
+    await env.DB.prepare('INSERT OR IGNORE INTO currencies (user_id, code, created_at) VALUES (?, ?, ?)')
+      .bind(userId, code, new Date().toISOString())
+      .run()
+    const row = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    return json(await currencyList(env, userId, row?.currency ?? 'ILS'))
+  }
+
+  const currencyMatch = path.match(/^\/currencies\/([A-Za-z]{3})$/)
+  if (currencyMatch && method === 'DELETE') {
+    const code = currencyMatch[1].toUpperCase()
+    const row = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    const primary = row?.currency ?? 'ILS'
+    if (code === primary) return fail('Your primary currency cannot be removed.', 403)
+    const used = await env.DB.prepare('SELECT count(*) AS n FROM entries WHERE user_id = ? AND currency = ? AND deleted_at IS NULL')
+      .bind(userId, code)
+      .first<{ n: number }>()
+    if ((used?.n ?? 0) > 0) return fail(`You have ${used?.n} record(s) in ${code}.`, 409)
+    await env.DB.prepare('DELETE FROM currencies WHERE user_id = ? AND code = ?').bind(userId, code).run()
+    return json(await currencyList(env, userId, primary))
+  }
+
+  if (path === '/rates' && method === 'GET') {
+    const from = (url.searchParams.get('from') || '').toUpperCase()
+    const to = (url.searchParams.get('to') || '').toUpperCase()
+    const date = url.searchParams.get('date')
+    if (!isCurrencyCode(from) || !isCurrencyCode(to)) return fail('Unknown currency.')
+    return json(await lookupRate(from, to, date))
   }
 
   if (path === '/tags' && method === 'POST') {
@@ -863,20 +994,30 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       title?: string
       note?: string
       tagIds?: string[]
+      currency?: string
+      rate?: number
     }
     const error = validateEntry(body)
     if (error) return fail(error)
-    const settings = await env.DB.prepare('SELECT rate_bp FROM settings WHERE user_id = ?')
+    const settings = await env.DB.prepare('SELECT rate_bp, currency FROM settings WHERE user_id = ?')
       .bind(userId)
-      .first<{ rate_bp: number }>()
+      .first<{ rate_bp: number; currency: string }>()
     const rate = settings?.rate_bp ?? 1000
+    const primary = settings?.currency ?? 'ILS'
+    const code = (body.currency || primary).toUpperCase()
+    if (!isCurrencyCode(code)) return fail('Unknown currency.')
+    const allowed = await env.DB.prepare('SELECT code FROM currencies WHERE user_id = ? AND code = ?').bind(userId, code).first()
+    if (!allowed) return fail('That currency is not in your list.')
+    const fx = code === primary ? 1 : Number(body.rate)
+    if (code !== primary && !(fx > 0)) return fail(`Enter the rate from ${code} to ${primary}.`)
+    const amountPrimary = convertToPrimary(Math.round(body.amount), code, primary, fx)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
-    const maaser = body.kind === 'income' ? Math.round((body.amount * rate) / 10000) : null
+    const maaser = body.kind === 'income' ? Math.round((amountPrimary * rate) / 10000) : null
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate, amount_primary, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
         userId,
@@ -888,6 +1029,9 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.note ?? '',
         body.kind === 'income' ? rate : null,
         maaser,
+        code,
+        fx,
+        amountPrimary,
         now,
         now,
       ),
@@ -914,16 +1058,30 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       title: string
       note: string
       tagIds: string[]
+      currency: string
+      rate: number
     }>
     const kind = body.kind ?? existing.kind
     const amount = body.amount != null ? Math.round(body.amount) : existing.amount
     if (amount <= 0) return fail('Amount must be more than zero.')
+    const settingsRow = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    const primary = settingsRow?.currency ?? 'ILS'
+    const code = (body.currency || existing.currency || primary).toUpperCase()
+    if (!isCurrencyCode(code)) return fail('Unknown currency.')
+    const allowed = await env.DB.prepare('SELECT code FROM currencies WHERE user_id = ? AND code = ?').bind(userId, code).first()
+    if (!allowed) return fail('That currency is not in your list.')
+    const fx = code === primary ? 1 : Number(body.rate ?? existing.rate)
+    if (code !== primary && !(fx > 0)) return fail(`Enter the rate from ${code} to ${primary}.`)
+    const amountPrimary = convertToPrimary(amount, code, primary, fx)
     const rateBp = kind === 'income' ? existing.rate_bp ?? 1000 : null
-    const maaser = kind === 'income' ? Math.round((amount * (rateBp ?? 1000)) / 10000) : null
+    const maaser = kind === 'income' ? Math.round((amountPrimary * (rateBp ?? 1000)) / 10000) : null
     const now = new Date().toISOString()
     const statements = [
       env.DB.prepare(
-        `UPDATE entries SET kind = ?, amount = ?, date = ?, status = ?, title = ?, note = ?, rate_bp = ?, maaser = ?, updated_at = ?
+        `UPDATE entries SET kind = ?, amount = ?, date = ?, status = ?, title = ?, note = ?, rate_bp = ?, maaser = ?,
+                            currency = ?, rate = ?, amount_primary = ?, updated_at = ?
          WHERE id = ? AND user_id = ?`,
       ).bind(
         kind,
@@ -934,6 +1092,9 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.note ?? existing.note,
         rateBp,
         maaser,
+        code,
+        fx,
+        amountPrimary,
         now,
         id,
         userId,
@@ -1098,6 +1259,10 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       .bind(userId)
       .first<{ n: number }>()
     if ((existing?.n ?? 0) > 0) return fail('This account already has records; import runs once.', 409)
+    const primaryRow = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    const primary = primaryRow?.currency ?? 'ILS'
 
     const now = new Date().toISOString()
     const tagIds = new Map<string, string>()
@@ -1119,9 +1284,26 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       const maaser = e.kind === 'income' ? e.maaser ?? Math.round((e.amount * (rate ?? 1000)) / 10000) : null
       statements.push(
         env.DB.prepare(
-          `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(id, userId, e.kind, Math.round(e.amount), e.date, e.status, e.title ?? '', e.note ?? '', rate, maaser, now, now),
+          `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate,
+                                amount_primary, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          id,
+          userId,
+          e.kind,
+          Math.round(e.amount),
+          e.date,
+          e.status,
+          e.title ?? '',
+          e.note ?? '',
+          rate,
+          maaser,
+          primary,
+          1,
+          Math.round(e.amount),
+          now,
+          now,
+        ),
       )
       if (e.tag) {
         const tagId = tagIds.get(e.tag.toLowerCase())
@@ -1159,6 +1341,9 @@ function mapEntry(row: EntryRow, tagIds: string[]) {
     note: row.note,
     rateBp: row.rate_bp,
     maaser: row.maaser,
+    currency: row.currency || 'ILS',
+    rate: row.rate ?? 1,
+    amountPrimary: row.amount_primary ?? row.amount,
     seriesId: row.series_id,
     tagIds,
     createdAt: row.created_at,

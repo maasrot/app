@@ -1,4 +1,4 @@
-import type { Entry, EntryInput, MonthSummary, Series, SeriesInput, State } from './types'
+import type { CurrencyList, Entry, EntryInput, MonthSummary, Series, SeriesInput, State } from './types'
 
 const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || 'http://localhost:8787').replace(/\/$/, '')
 const TOKEN_KEY = 'maasrot.token'
@@ -113,5 +113,12 @@ export const api = {
   deleteSeries: (id: string) => del<{ ok: true }>(`/series/${id}`),
   createTag: (name: string) => post<{ id: string; name: string; color: string }>('/tags', { name }),
   updateSettings: (input: { rateBp?: number }) => patch<{ ok: true }>('/settings', input),
+  currencies: () => request<CurrencyList>('/currencies'),
+  addCurrency: (code: string) => post<CurrencyList>('/currencies', { code }),
+  removeCurrency: (code: string) => del<CurrencyList>(`/currencies/${code}`),
+  rate: (from: string, to: string, date?: string) =>
+    request<{ rate: number | null; date: string | null; source: string }>(
+      `/rates?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${date ? `&date=${encodeURIComponent(date)}` : ''}`,
+    ),
   importData: (payload: unknown) => post<{ imported: number }>('/import', payload),
 }

@@ -33,9 +33,13 @@ export default function DetailSheet({ entry, tags, currency, onEdit, onDelete, o
       }
     >
       <div className="hero-amount num" style={{ fontSize: 40, marginTop: 4 }}>
-        <span className="cur">{currency === 'ILS' ? '₪' : currency}</span>
-        {money(entry.amount, currency).replace(/^[^\d]*/, '')}
+        {money(entry.amountPrimary ?? entry.amount, currency)}
       </div>
+      {entry.currency && entry.currency !== currency ? (
+        <div className="small" style={{ marginTop: 2 }}>
+          {money(entry.amount, entry.currency)} at 1 {entry.currency} = {entry.rate} {currency}
+        </div>
+      ) : null}
       <div className="hero-note" style={{ marginBottom: 18 }}>
         {isIncome ? 'Income' : 'Donation'} · {longDate(entry.date)} ·{' '}
         {entry.status === 'confirmed' ? (isIncome ? 'received' : 'given') : isIncome ? 'expected' : 'planned'}

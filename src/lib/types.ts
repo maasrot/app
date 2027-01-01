@@ -12,6 +12,9 @@ export interface Entry {
   note: string
   rateBp: number | null
   maaser: number | null
+  currency: string
+  rate: number
+  amountPrimary: number
   seriesId: string | null
   tagIds: string[]
   createdAt: string
@@ -79,9 +82,15 @@ export interface PageInfo {
   total: number
 }
 
+export interface CurrencyList {
+  primary: string
+  codes: string[]
+}
+
 export interface State {
   settings: Settings
   tags: Tag[]
+  currencies: CurrencyList
   entries: Entry[]
   series: Series[]
   totals: Totals
@@ -108,6 +117,8 @@ export interface EntryInput {
   title: string
   note: string
   tagIds: string[]
+  currency: string
+  rate: number
 }
 
 export interface SeriesInput {
