@@ -101,7 +101,8 @@ const env: Env = {
   JWT_SECRET: process.env.JWT_SECRET || 'dev-secret-change-me',
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:4173',
-  ALLOWED_EMAILS: process.env.ALLOWED_EMAILS || 'owner@example.com',
+  // no allow-list unless one is set: an unset variable must not lock the app to a placeholder address
+  ALLOWED_EMAILS: process.env.ALLOWED_EMAILS || '',
   DEV_AUTH: process.env.DEV_AUTH,
 }
 
