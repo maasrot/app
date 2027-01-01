@@ -3,6 +3,7 @@ import type { CurrencyList, Settings, Tag } from '../lib/types'
 import type { Summary } from '../lib/summary'
 import { money, percent, symbolFor } from '../lib/format'
 import { api } from '../lib/api'
+import SharingSection from './SharingSection'
 
 interface Props {
   settings: Settings
@@ -181,6 +182,8 @@ export default function SettingsScreen({
           </div>
         </div>
       </section>
+
+      <SharingSection accountEmail={settings.profile.email} />
 
       <section className="section">
         <h2>Account</h2>

@@ -1,4 +1,4 @@
-import type { CurrencyList, Entry, EntryInput, MonthSummary, Series, SeriesInput, State } from './types'
+import type { CurrencyList, Entry, EntryInput, Invite, MonthSummary, Series, SeriesInput, ShareRow, SharedAccount, State } from './types'
 
 const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || 'http://localhost:8787').replace(/\/$/, '')
 const TOKEN_KEY = 'maasrot.token'
@@ -16,6 +16,15 @@ export function setToken(token: string | null) {
   else localStorage.removeItem(TOKEN_KEY)
 }
 
+// which account the requests act on: your own, or one shared with you
+let activeAccount: string | null = null
+export function setActiveAccount(id: string | null) {
+  activeAccount = id
+}
+export function getActiveAccount(): string | null {
+  return activeAccount
+}
+
 export class ApiError extends Error {
   status: number
   constructor(message: string, status: number) {
@@ -29,6 +38,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set('content-type', 'application/json')
   const token = getToken()
   if (token) headers.set('authorization', `Bearer ${token}`)
+  if (activeAccount) headers.set('x-account-id', activeAccount)
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers })
@@ -116,6 +126,11 @@ export const api = {
   currencies: () => request<CurrencyList>('/currencies'),
   addCurrency: (code: string) => post<CurrencyList>('/currencies', { code }),
   removeCurrency: (code: string) => del<CurrencyList>(`/currencies/${code}`),
+  shares: () => request<{ owned: ShareRow[]; sharedWithMe: SharedAccount[] }>('/shares'),
+  createShare: (email: string) => post<{ id: string; status: string; link: string }>('/shares', { email }),
+  acceptShare: (id: string) => post<{ ok: true; account: string }>('/shares/accept', { id }),
+  revokeShare: (id: string) => del<{ ok: true }>(`/shares/${id}`),
+  invite: (id: string) => request<Invite>(`/shares/invite?id=${encodeURIComponent(id)}`),
   rate: (from: string, to: string, date?: string) =>
     request<{ rate: number | null; date: string | null; source: string }>(
       `/rates?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${date ? `&date=${encodeURIComponent(date)}` : ''}`,

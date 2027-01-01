@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, api, getToken, setToken, type ListQuery } from './lib/api'
+import { ApiError, api, getToken, setActiveAccount, setToken, type ListQuery } from './lib/api'
 import type { Entry, EntryInput, Kind, MonthSummary, Series, SeriesInput, State, Tag } from './lib/types'
 import { summaryFromTotals } from './lib/summary'
 import { emptyFilters, filterCount, type Filters } from './lib/filters'
@@ -15,6 +15,8 @@ import SeriesSheet from './components/SeriesSheet'
 import SettingsScreen from './components/SettingsScreen'
 import SignIn from './components/SignIn'
 import FirstRun from './components/FirstRun'
+import InviteSheet from './components/InviteSheet'
+import type { Invite } from './lib/types'
 import Toast, { type ToastState } from './components/Toast'
 import { ChevronIcon, Logo, PlusIcon, RepeatIcon, SettingsIcon } from './components/Icons'
 
@@ -57,6 +59,9 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null)
   const [scrolled, setScrolled] = useState(false)
   const [list, setList] = useState<ListState>(emptyList)
+  const [accountId, setAccountId] = useState<string | null>(() => localStorage.getItem('maasrot.account'))
+  const [invite, setInvite] = useState<Invite | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   // one page set per filter combination, kept so switching back is instant
   const pages = useRef(new Map<string, CachedPage>())
@@ -94,13 +99,27 @@ export default function App() {
   const signedIn = state !== null
 
   const refresh = useCallback(async () => {
+    setActiveAccount(accountId)
     const next = await api.state({ ...query, limit: PAGE_SIZE })
     pages.current.clear()
     pages.current.set(key, { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months })
     setState(next)
     setList({ key, entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months, loading: false })
     return next
-  }, [key, query])
+  }, [key, query, accountId])
+
+  const switchAccount = useCallback(
+    (id: string | null) => {
+      if (id) localStorage.setItem('maasrot.account', id)
+      else localStorage.removeItem('maasrot.account')
+      pages.current.clear()
+      setActiveAccount(id)
+      setAccountId(id)
+      setPickerOpen(false)
+      setView('home')
+    },
+    [],
+  )
 
   const signOut = useCallback(() => {
     setToken(null)
@@ -124,6 +143,7 @@ export default function App() {
         return
       }
       try {
+        setActiveAccount(localStorage.getItem('maasrot.account'))
         const next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
         if (!cancelled) {
           const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months }
@@ -152,6 +172,7 @@ export default function App() {
       return
     }
     let cancelled = false
+    setActiveAccount(accountId)
     setList({ key, entries: [], nextCursor: null, total: 0, months: [], loading: true })
     api
       .entries({ ...query, limit: PAGE_SIZE })
@@ -171,7 +192,7 @@ export default function App() {
     }
     // query is represented by key
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, signedIn])
+  }, [key, signedIn, accountId])
 
   const loadMore = useCallback(async () => {
     if (loadingMore.current) return
@@ -207,6 +228,17 @@ export default function App() {
     observer.observe(el)
     return () => observer.disconnect()
   }, [loadMore, list.nextCursor, list.entries.length])
+
+  useEffect(() => {
+    if (!signedIn) return
+    const match = window.location.hash.match(/invite=([\w-]+)/)
+    if (!match) return
+    setActiveAccount(accountId)
+    api
+      .invite(match[1])
+      .then(setInvite)
+      .catch(() => undefined)
+  }, [signedIn, accountId])
 
   const summary = useMemo(() => summaryFromTotals(state?.totals ?? { due: 0, allocated: 0, unallocated: 0, given: 0, incomeMaaser: 0, plannedMaaser: 0, count: 0 }), [state])
 
@@ -323,7 +355,22 @@ export default function App() {
           {view === 'home' ? (
             <div className="brand">
               <Logo size={28} className="brand-mark" />
-              <span className="brand-name">Maasrot</span>
+              {state.accounts && state.accounts.shared.length ? (
+                <button
+                  className="brand-name"
+                  style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer' }}
+                  onClick={() => setPickerOpen((v) => !v)}
+                  aria-label="Choose account"
+                >
+                  {state.accounts.shared.find((a) => a.id === state.accounts.active)?.name ||
+                    state.accounts.shared.find((a) => a.id === state.accounts.active)?.email ||
+                    state.accounts.own?.name ||
+                    'Maasrot'}{' '}
+                  ▾
+                </button>
+              ) : (
+                <span className="brand-name">Maasrot</span>
+              )}
             </div>
           ) : (
             <button className="iconbtn" onClick={() => setView('home')} aria-label="Back">
@@ -508,6 +555,52 @@ export default function App() {
         <FirstRun
           onDone={async () => {
             await refresh()
+          }}
+        />
+      ) : null}
+
+      {pickerOpen && state.accounts ? (
+        <div className="sheet-backdrop" onClick={() => setPickerOpen(false)}>
+          <div className="card" style={{ position: 'fixed', top: 64, left: 16, right: 16, maxWidth: 360, margin: '0 auto', zIndex: 60 }} onClick={(e) => e.stopPropagation()}>
+            <div className="small" style={{ marginBottom: 8 }}>
+              Accounts you can open
+            </div>
+            {state.accounts.own ? (
+              <button
+                className="btn ghost"
+                style={{ width: '100%', justifyContent: 'space-between', display: 'flex' }}
+                onClick={() => switchAccount(null)}
+              >
+                <span>{state.accounts.own.name || state.accounts.own.email}</span>
+                <span className="small">{state.accounts.active === state.accounts.own.id ? 'current' : ''}</span>
+              </button>
+            ) : null}
+            {state.accounts.shared.map((a) => (
+              <button
+                key={a.id}
+                className="btn ghost"
+                style={{ width: '100%', justifyContent: 'space-between', display: 'flex' }}
+                onClick={() => switchAccount(a.id)}
+              >
+                <span>{a.name || a.email}</span>
+                <span className="small">{state.accounts.active === a.id ? 'current' : 'shared'}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {invite ? (
+        <InviteSheet
+          invite={invite}
+          onClose={() => {
+            setInvite(null)
+            if (window.location.hash.includes('invite=')) history.replaceState(null, '', window.location.pathname + window.location.search)
+          }}
+          onAccepted={async (accountId) => {
+            setInvite(null)
+            history.replaceState(null, '', window.location.pathname + window.location.search)
+            switchAccount(accountId)
           }}
         />
       ) : null}

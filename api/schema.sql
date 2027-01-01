@@ -14,6 +14,22 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  target_email TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  accepted_at TEXT,
+  accepted_by TEXT,
+  revoked_at TEXT,
+  left_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS shares_owner ON shares (owner_user_id);
+CREATE INDEX IF NOT EXISTS shares_target ON shares (accepted_by);
+
 CREATE TABLE IF NOT EXISTS currencies (
   user_id TEXT NOT NULL,
   code TEXT NOT NULL,

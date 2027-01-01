@@ -581,6 +581,44 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
   }))
 }
 
+/** The account behind a shared invitation, or null if the viewer has no live access. */
+function publicBase(url: URL): string {
+  const origin = url.origin.includes('localhost') ? 'https://maasrot.github.io' : url.origin
+  return origin
+}
+
+async function sharedAccount(env: Env, viewerId: string, accountId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT owner_user_id FROM shares
+      WHERE owner_user_id = ? AND accepted_by = ? AND status = 'accepted' AND revoked_at IS NULL`,
+  )
+    .bind(accountId, viewerId)
+    .first<{ owner_user_id: string }>()
+  return row ? row.owner_user_id : null
+}
+
+/** Every account the viewer may open: their own, then the ones shared with them. */
+async function accountsFor(env: Env, viewerId: string, activeId: string) {
+  const me = await env.DB.prepare('SELECT id, email, name FROM users WHERE id = ?').bind(viewerId).first<{
+    id: string
+    email: string
+    name: string
+  }>()
+  const shared = await env.DB.prepare(
+    `SELECT s.id AS share_id, u.id, u.email, u.name
+       FROM shares s JOIN users u ON u.id = s.owner_user_id
+      WHERE s.accepted_by = ? AND s.status = 'accepted' AND s.revoked_at IS NULL
+      ORDER BY s.accepted_at`,
+  )
+    .bind(viewerId)
+    .all<{ share_id: string; id: string; email: string; name: string }>()
+  return {
+    active: activeId,
+    own: me ? { id: me.id, email: me.email, name: me.name } : null,
+    shared: shared.results.map((r) => ({ id: r.id, email: r.email, name: r.name, shareId: r.share_id })),
+  }
+}
+
 /** Keeps a record's tags to the account that owns them. */
 async function ownedTagIds(env: Env, userId: string, tagIds: string[]): Promise<string[]> {
   const wanted = tagIds.filter(Boolean)
@@ -698,7 +736,7 @@ export async function recomputeAllTotals(env: Env): Promise<void> {
   for (const user of users.results) await recomputeTotals(env, user.id)
 }
 
-async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
+async function loadState(env: Env, userId: string, viewerId: string, opts: PageOptions = {}) {
   const [user, settings, tags, series, totals] = await Promise.all([
     env.DB.prepare('SELECT id, email, name, picture FROM users WHERE id = ?').bind(userId).first<{
       id: string
@@ -762,6 +800,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
       },
     },
     tags: tags.results,
+    accounts: await accountsFor(env, viewerId, userId),
     currencies: await currencyList(env, userId, settings?.currency ?? 'ILS'),
     totals,
     months,
@@ -959,7 +998,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       env.JWT_SECRET,
     )
     await materialise(env, userId)
-    return json({ token, state: await loadState(env, userId) })
+    return json({ token, state: await loadState(env, userId, userId) })
   }
 
   if (path === '/auth/dev' && method === 'POST') {
@@ -974,7 +1013,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       env.JWT_SECRET,
     )
     await materialise(env, userId)
-    return json({ token, state: await loadState(env, userId) })
+    return json({ token, state: await loadState(env, userId, userId) })
   }
 
   // everything below needs a session
@@ -982,7 +1021,10 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
   const token = header.startsWith('Bearer ') ? header.slice(7) : ''
   const claims = token ? await verifySession(token, env.JWT_SECRET) : null
   if (!claims) return fail('Not signed in.', 401)
-  const userId = claims.sub
+  const viewerId = claims.sub
+  const requested = (request.headers.get('x-account-id') || '').trim()
+  const userId = requested && requested !== viewerId ? await sharedAccount(env, viewerId, requested) : viewerId
+  if (!userId) return fail('You do not have access to that account.', 403)
 
   if (path === '/state' && method === 'GET') {
     await materialise(env, userId)
@@ -992,7 +1034,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       cursor: url.searchParams.get('cursor'),
       filters: parseFilters(url),
     }
-    return json(await loadState(env, userId, opts))
+    return json(await loadState(env, userId, viewerId, opts))
   }
 
   if (path === '/entries' && method === 'GET') {
@@ -1047,6 +1089,136 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       return json({ ok: true, currency: code })
     }
     return json({ ok: true })
+  }
+
+  if (path === '/shares' && method === 'GET') {
+    const owned = await env.DB.prepare(
+      `SELECT id, target_email, status, created_at, accepted_at, accepted_by, revoked_at, left_at
+         FROM shares WHERE owner_user_id = ? ORDER BY created_at DESC`,
+    )
+      .bind(viewerId)
+      .all<{
+        id: string
+        target_email: string
+        status: string
+        created_at: string
+        accepted_at: string | null
+        accepted_by: string | null
+        revoked_at: string | null
+        left_at: string | null
+      }>()
+    const mine = await env.DB.prepare(
+      `SELECT s.id, u.email AS owner_email, u.name AS owner_name, s.status, s.accepted_at
+         FROM shares s JOIN users u ON u.id = s.owner_user_id
+        WHERE s.accepted_by = ? AND s.status = 'accepted' AND s.revoked_at IS NULL`,
+    )
+      .bind(viewerId)
+      .all<{ id: string; owner_email: string; owner_name: string; status: string; accepted_at: string | null }>()
+    return json({
+      owned: owned.results.map((r) => ({
+        id: r.id,
+        email: r.target_email,
+        status: r.left_at ? 'left' : r.revoked_at ? 'revoked' : r.status,
+        createdAt: r.created_at,
+        acceptedAt: r.accepted_at,
+        link: `${publicBase(url)}/app/#invite=${r.id}`,
+      })),
+      sharedWithMe: mine.results,
+    })
+  }
+
+  if (path === '/shares' && method === 'POST') {
+    const body = (await request.json()) as { email?: string }
+    const email = (body.email || '').trim().toLowerCase()
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail('Enter the email address of the person you are sharing with.')
+    const me = await env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(viewerId).first<{ email: string }>()
+    if (me && me.email.toLowerCase() === email) return fail('That is your own account.')
+    const existing = await env.DB.prepare(
+      `SELECT id, status, revoked_at, left_at FROM shares WHERE owner_user_id = ? AND target_email = ?`,
+    )
+      .bind(viewerId, email)
+      .first<{ id: string; status: string; revoked_at: string | null; left_at: string | null }>()
+    if (existing && !existing.revoked_at && !existing.left_at) {
+      return json({ id: existing.id, status: existing.status, link: `${publicBase(url)}/app/#invite=${existing.id}` })
+    }
+    const id = crypto.randomUUID()
+    await env.DB.prepare(
+      `INSERT INTO shares (id, owner_user_id, target_email, token, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)`,
+    )
+      .bind(id, viewerId, email, crypto.randomUUID(), new Date().toISOString())
+      .run()
+    return json({ id, status: 'pending', link: `${publicBase(url)}/app/#invite=${id}` })
+  }
+
+  if (path === '/shares/accept' && method === 'POST') {
+    const body = (await request.json()) as { id?: string }
+    const id = (body.id || '').trim()
+    const share = await env.DB.prepare('SELECT * FROM shares WHERE id = ?').bind(id).first<{
+      id: string
+      owner_user_id: string
+      target_email: string
+      status: string
+      revoked_at: string | null
+      accepted_by: string | null
+    }>()
+    if (!share) return fail('That invitation does not exist.', 404)
+    if (share.revoked_at) return fail('That invitation was withdrawn.', 410)
+    if (share.status !== 'pending' && share.accepted_by !== viewerId) return fail('That invitation is no longer open.', 409)
+    const me = await env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(viewerId).first<{ email: string }>()
+    if (!me || me.email.toLowerCase() !== share.target_email.toLowerCase()) {
+      return fail(`This invitation is for ${share.target_email}.`, 403)
+    }
+    await env.DB.prepare(`UPDATE shares SET status = 'accepted', accepted_at = ?, accepted_by = ? WHERE id = ?`)
+      .bind(new Date().toISOString(), viewerId, id)
+      .run()
+    return json({ ok: true, account: share.owner_user_id })
+  }
+
+  if (path === '/shares/invite' && method === 'GET') {
+    const id = (url.searchParams.get('id') || '').trim()
+    const share = await env.DB.prepare(
+      `SELECT s.id, s.target_email, s.status, s.revoked_at, s.accepted_by, u.email AS owner_email, u.name AS owner_name
+         FROM shares s JOIN users u ON u.id = s.owner_user_id WHERE s.id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string
+        target_email: string
+        status: string
+        revoked_at: string | null
+        accepted_by: string | null
+        owner_email: string
+        owner_name: string
+      }>()
+    if (!share) return fail('That invitation does not exist.', 404)
+    const me = await env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(viewerId).first<{ email: string }>()
+    return json({
+      id: share.id,
+      ownerEmail: share.owner_email,
+      ownerName: share.owner_name,
+      targetEmail: share.target_email,
+      status: share.revoked_at ? 'revoked' : share.status,
+      forMe: Boolean(me && me.email.toLowerCase() === share.target_email.toLowerCase()),
+      alreadyMine: share.accepted_by === viewerId && !share.revoked_at,
+    })
+  }
+
+  const shareMatch = path.match(/^\/shares\/([\w-]+)$/)
+  if (shareMatch && method === 'DELETE') {
+    const share = await env.DB.prepare('SELECT id, owner_user_id, accepted_by FROM shares WHERE id = ?')
+      .bind(shareMatch[1])
+      .first<{ id: string; owner_user_id: string; accepted_by: string | null }>()
+    if (!share) return fail('Not found.', 404)
+    const now = new Date().toISOString()
+    if (share.owner_user_id === viewerId) {
+      await env.DB.prepare(`UPDATE shares SET status = 'revoked', revoked_at = ? WHERE id = ?`).bind(now, share.id).run()
+      return json({ ok: true })
+    }
+    if (share.accepted_by === viewerId) {
+      await env.DB.prepare(`UPDATE shares SET status = 'left', left_at = ? WHERE id = ?`).bind(now, share.id).run()
+      return json({ ok: true })
+    }
+    return fail('Not found.', 404)
   }
 
   if (path === '/currencies' && method === 'GET') {

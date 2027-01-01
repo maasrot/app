@@ -84,6 +84,46 @@ export interface PageInfo {
   total: number
 }
 
+export interface AccountRef {
+  id: string
+  email: string
+  name: string
+  shareId?: string
+}
+
+export interface Accounts {
+  active: string
+  own: AccountRef | null
+  shared: AccountRef[]
+}
+
+export interface ShareRow {
+  id: string
+  email: string
+  status: string
+  createdAt: string
+  acceptedAt: string | null
+  link: string
+}
+
+export interface SharedAccount {
+  id: string
+  owner_email: string
+  owner_name: string
+  status: string
+  accepted_at: string | null
+}
+
+export interface Invite {
+  id: string
+  ownerEmail: string
+  ownerName: string
+  targetEmail: string
+  status: string
+  forMe: boolean
+  alreadyMine: boolean
+}
+
 export interface CurrencyList {
   primary: string
   codes: string[]
@@ -92,6 +132,7 @@ export interface CurrencyList {
 export interface State {
   settings: Settings
   tags: Tag[]
+  accounts: Accounts
   currencies: CurrencyList
   entries: Entry[]
   series: Series[]
