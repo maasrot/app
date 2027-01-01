@@ -1,0 +1,116 @@
+import { useState } from 'react'
+import type { Settings, Tag } from '../lib/types'
+import type { Summary } from '../lib/summary'
+import { money, percent } from '../lib/format'
+
+interface Props {
+  settings: Settings
+  summary: Summary
+  tags: Tag[]
+  onSaveRate: (bp: number) => Promise<void>
+  onSignOut: () => void
+}
+
+export default function SettingsScreen({ settings, summary, tags, onSaveRate, onSignOut }: Props) {
+  const [rate, setRate] = useState(String(settings.rateBp / 100))
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+
+  const save = async () => {
+    const value = Number(rate.replace(',', '.'))
+    if (!Number.isFinite(value) || value <= 0 || value > 100) {
+      setError('Enter a percentage between 0 and 100.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await onSaveRate(Math.round(value * 100))
+      setSaved(true)
+      setTimeout(() => setSaved(false), 1800)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div>
+      <section className="section">
+        <h2>Maaser rate</h2>
+        <p className="lead">
+          New income takes the rate in force on the day the record is created. Changing it never alters records that
+          already exist.
+        </p>
+        <div className="card">
+          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+            <div style={{ flex: 1 }}>
+              <label htmlFor="rate" className="small" style={{ display: 'block', marginBottom: 6 }}>
+                Percentage of income
+              </label>
+              <input id="rate" className="input num" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+            </div>
+            <span className="small" style={{ paddingBottom: 14 }}>
+              %
+            </span>
+            <button className="btn primary" style={{ flex: 'none', minWidth: 96 }} onClick={() => void save()} disabled={busy}>
+              {busy ? 'Saving…' : saved ? 'Saved' : 'Save'}
+            </button>
+          </div>
+          {error ? <div className="hint" style={{ color: '#b3261e' }}>{error}</div> : null}
+          <div className="hint">
+            Currently taking <b>{percent(settings.rateBp)}</b> of every new income.
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Where you stand</h2>
+        <div className="stat-grid">
+          <div className="stat">
+            <div className="k">Maaser due</div>
+            <div className="v num">{money(summary.due, settings.currency)}</div>
+          </div>
+          <div className="stat">
+            <div className="k">Given</div>
+            <div className="v num">{money(summary.given, settings.currency)}</div>
+          </div>
+          <div className="stat">
+            <div className="k">Income maaser</div>
+            <div className="v num">{money(summary.incomeMaaser, settings.currency)}</div>
+          </div>
+          <div className="stat">
+            <div className="k">Set aside</div>
+            <div className="v num">{money(summary.allocated, settings.currency)}</div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Account</h2>
+        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {settings.profile.picture ? (
+            <img src={settings.profile.picture} alt="" width={40} height={40} style={{ borderRadius: 999 }} />
+          ) : null}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 15 }}>{settings.profile.name || 'Signed in'}</div>
+            <div className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {settings.profile.email}
+            </div>
+          </div>
+          <button className="btn ghost" onClick={onSignOut}>
+            Sign out
+          </button>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="small" style={{ textAlign: 'center' }}>
+          Maasrot · {tags.length} tags · amounts in {settings.currency === 'ILS' ? 'shekels' : settings.currency}
+        </div>
+      </section>
+    </div>
+  )
+}
