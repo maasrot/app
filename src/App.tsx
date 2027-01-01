@@ -273,7 +273,7 @@ export default function App() {
       .catch(() => undefined)
   }, [signedIn, accountId])
 
-  const summary = useMemo(() => summaryFromTotals(state?.totals ?? { due: 0, allocated: 0, unallocated: 0, given: 0, incomeMaaser: 0, plannedMaaser: 0, count: 0 }), [state])
+  const summary = useMemo(() => summaryFromTotals(state?.totals ?? { due: 0, income: 0, allocated: 0, unallocated: 0, given: 0, incomeMaaser: 0, plannedMaaser: 0, count: 0 }), [state])
 
   const createTag = useCallback(async (name: string): Promise<Tag> => {
     const tag = await api.createTag(name)

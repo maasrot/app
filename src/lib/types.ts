@@ -63,6 +63,7 @@ export interface Settings {
 
 export interface Totals {
   due: number
+  income: number
   allocated: number
   unallocated: number
   given: number

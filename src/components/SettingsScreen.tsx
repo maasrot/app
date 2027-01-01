@@ -169,6 +169,10 @@ export default function SettingsScreen({
             <div className="v num">{money(summary.due, settings.currency)}</div>
           </div>
           <div className="stat">
+            <div className="k">Total income</div>
+            <div className="v num">{money(summary.income, settings.currency)}</div>
+          </div>
+          <div className="stat">
             <div className="k">Given</div>
             <div className="v num">{money(summary.given, settings.currency)}</div>
           </div>

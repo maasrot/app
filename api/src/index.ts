@@ -403,6 +403,7 @@ async function ensureUser(env: Env, claims: Claims): Promise<string> {
 
 interface TotalsRow {
   user_id: string
+  income: number
   income_maaser: number
   planned_maaser: number
   given: number
@@ -640,18 +641,19 @@ async function currencyList(env: Env, userId: string, primary: string) {
 
 async function loadTotals(env: Env, userId: string) {
   let row = await env.DB.prepare(
-    'SELECT user_id, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
+    'SELECT user_id, income, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
   )
     .bind(userId)
     .first<TotalsRow>()
   if (!row) {
     await recomputeTotals(env, userId)
     row = await env.DB.prepare(
-      'SELECT user_id, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
+      'SELECT user_id, income, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
     )
       .bind(userId)
       .first<TotalsRow>()
   }
+  const income = row?.income ?? 0
   const incomeMaaser = row?.income_maaser ?? 0
   const given = row?.given ?? 0
   const allocated = row?.allocated ?? 0
@@ -661,6 +663,7 @@ async function loadTotals(env: Env, userId: string) {
     allocated,
     unallocated: due - allocated,
     given,
+    income,
     incomeMaaser,
     plannedMaaser: row?.planned_maaser ?? 0,
     count: row?.entry_count ?? 0,
@@ -672,6 +675,7 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
   const now = new Date().toISOString()
   const agg = await env.DB.prepare(
     `SELECT
+       IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS income_maaser,
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'planned' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS planned_maaser,
        IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS given,
@@ -681,6 +685,7 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
   )
     .bind(userId)
     .first<{
+      income: number
       income_maaser: number
       planned_maaser: number
       given: number
@@ -688,9 +693,10 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
       entry_count: number
     }>()
   await env.DB.prepare(
-    `INSERT INTO totals (user_id, income_maaser, planned_maaser, given, allocated, entry_count, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO totals (user_id, income, income_maaser, planned_maaser, given, allocated, entry_count, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
+       income = excluded.income,
        income_maaser = excluded.income_maaser,
        planned_maaser = excluded.planned_maaser,
        given = excluded.given,
@@ -700,6 +706,7 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
   )
     .bind(
       userId,
+      agg?.income ?? 0,
       agg?.income_maaser ?? 0,
       agg?.planned_maaser ?? 0,
       agg?.given ?? 0,

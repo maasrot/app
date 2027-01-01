@@ -27,7 +27,24 @@ if (hasTable('entries')) {
   if (!entryColumns.includes('amount_primary')) db.exec('ALTER TABLE entries ADD COLUMN amount_primary INTEGER NOT NULL DEFAULT 0')
 }
 
+// the totals table gained a running income total; older databases need the column,
+// and their triggers have to be rebuilt because CREATE TRIGGER IF NOT EXISTS keeps the old ones
+let rebuiltTotals = false
+if (hasTable('totals') && !columnsOf('totals').includes('income')) {
+  db.exec('ALTER TABLE totals ADD COLUMN income INTEGER NOT NULL DEFAULT 0')
+  db.exec(
+    'DROP TRIGGER IF EXISTS entries_totals_ins; DROP TRIGGER IF EXISTS entries_totals_upd; DROP TRIGGER IF EXISTS entries_totals_del;',
+  )
+  rebuiltTotals = true
+}
+
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
+
+if (rebuiltTotals) {
+  db.exec(`UPDATE totals SET income = (
+    SELECT IFNULL(SUM(e.amount_primary), 0) FROM entries e
+     WHERE e.user_id = totals.user_id AND e.deleted_at IS NULL AND e.kind = 'income')`)
+}
 
 if (hasTable('settings')) {
   const settingsColumns = columnsOf('settings')
