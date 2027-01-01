@@ -10,14 +10,17 @@ from PIL import Image, ImageDraw
 INK = (25, 23, 19, 255)
 PAPER = (247, 243, 236, 255)
 ACCENT = (44, 107, 87, 255)
+WARN = (156, 85, 40, 255)
+# the tile: a solid warm tone, not black and not white
+TILE = (228, 216, 195, 255)
 
 GAP = 44.0                      # degrees of the pie that are missing
 GAP_A, GAP_B = 270 - GAP / 2, 270 + GAP / 2   # 0 = east, clockwise; 270 = top
-LIFT = 0.035                    # how far the slice sits above the pie centre
+LIFT = 0.062                    # how far the slice sits above the pie centre
 PIE_R = 0.30                    # radius as a fraction of the mark box
 
 
-def mark_layer(px=1024, ink=INK, accent=ACCENT):
+def mark_layer(px=1024, ink=ACCENT, accent=WARN):
     """The mark alone on a transparent square, drawn big and then trimmed to its box."""
     S = px
     layer = Image.new('RGBA', (S, S), (0, 0, 0, 0))
@@ -35,7 +38,7 @@ def mark_layer(px=1024, ink=INK, accent=ACCENT):
     return layer.crop(box)
 
 
-def icon(size, bg, height=0.62, ink=INK, accent=ACCENT, radius=0.0):
+def icon(size, bg=TILE, height=0.62, ink=ACCENT, accent=WARN, radius=0.0):
     """A full-bleed icon: background, then the mark scaled to `height` of the canvas."""
     S = size * 4
     img = Image.new('RGBA', (S, S), bg)
@@ -82,19 +85,19 @@ def mark_paths(box=48.0, height=0.62):
 def svg():
     body, wedge = mark_paths(48.0, 0.62)
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" fill="#F7F3EC"/>
-  <path d="{body}" fill="#191713"/>
-  <path d="{wedge}" fill="#2C6B57"/>
+  <rect width="48" height="48" fill="#E4D8C3"/>
+  <path d="{body}" fill="#2C6B57"/>
+  <path d="{wedge}" fill="#9C5528"/>
 </svg>
 '''
 
 
 if __name__ == '__main__':
     # any: shown as-is; maskable: Android crops the outer sixth, so it gets more room
-    icon(192, PAPER, height=0.62).save('public/icons/icon-192.png')
-    icon(512, PAPER, height=0.62).save('public/icons/icon-512.png')
-    icon(512, PAPER, height=0.56).save('public/icons/icon-maskable-512.png')
-    icon(192, PAPER, height=0.56).save('public/icons/icon-maskable-192.png')
-    icon(180, PAPER, height=0.60).save('public/apple-touch-icon.png')
+    icon(192, TILE, height=0.62).save('public/icons/icon-192.png')
+    icon(512, TILE, height=0.62).save('public/icons/icon-512.png')
+    icon(512, TILE, height=0.56).save('public/icons/icon-maskable-512.png')
+    icon(192, TILE, height=0.56).save('public/icons/icon-maskable-192.png')
+    icon(180, TILE, height=0.60).save('public/apple-touch-icon.png')
     open('public/favicon.svg', 'w').write(svg())
     print('icons written')

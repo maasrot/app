@@ -50,8 +50,8 @@ export const ArrowUpIcon = ({ size = 18, className, style }: Props) => (
 export const Logo = ({ size = 26, className, style }: Props) => (
   <svg width={size} height={size} viewBox="0 0 48 48" className={className} style={style} aria-hidden="true">
     {/* the pie, missing a tenth */}
-    <path d="M24.00 25.08 L30.97 7.84 A18.60 18.60 0 1 1 17.03 7.84 Z" fill="currentColor" />
+    <path d="M24.00 25.84 L30.68 9.31 A17.84 17.84 0 1 1 17.32 9.31 Z" fill="var(--accent, #2C6B57)" />
     {/* the tenth, just clear of the gap */}
-    <path d="M24.00 22.92 L17.03 5.67 A18.60 18.60 0 0 1 30.97 5.67 Z" fill="var(--accent, #2C6B57)" />
+    <path d="M24.00 22.16 L17.32 5.62 A17.84 17.84 0 0 1 30.68 5.62 Z" fill="var(--warn, #9C5528)" />
   </svg>
 )
