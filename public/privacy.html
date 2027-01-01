@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Maasrot — privacy</title>
+    <link rel="icon" href="/app/favicon.svg" />
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        background: #f7f3ec;
+        color: #191713;
+        font: 16px/1.6 Georgia, 'Times New Roman', serif;
+        padding: 32px 20px 64px;
+      }
+      main { max-width: 640px; margin: 0 auto; }
+      h1 { font-size: 30px; font-weight: 400; margin: 0 0 4px; }
+      h2 { font-size: 18px; font-weight: 600; margin: 28px 0 6px; }
+      p, li { color: #3b352d; }
+      .top { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; }
+      .top img { width: 28px; height: 28px; }
+      .top a { color: inherit; text-decoration: none; font-size: 17px; }
+      a { color: #2c6b57; }
+      .small { color: #6b6357; font-size: 13px; margin-top: 32px; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #14120f; color: #f3eee4; }
+        p, li { color: #cfc7b9; }
+        a { color: #86c4a7; }
+        .small { color: #8d8477; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="top">
+        <img src="/app/icons/icon-192.png" alt="" />
+        <a href="/app/">Maasrot</a>
+      </div>
+
+      <h1>Privacy</h1>
+      <p>Maasrot is a personal ledger for maaser: what you owe, what you have set aside and what you have given.</p>
+
+      <h2>What the app stores</h2>
+      <ul>
+        <li>Your name, email address and profile picture, as provided by Google when you sign in. They identify your account and show who is signed in.</li>
+        <li>The records you enter: amounts, dates, currencies, exchange rates, names you type, notes and tags.</li>
+        <li>Your settings: the maaser rate, your primary currency and any other currencies you add.</li>
+      </ul>
+
+      <h2>Where it is stored</h2>
+      <p>
+        On a server operated for this app, hosted by Fly.io in Frankfurt, Germany (European Union), in a database used only by
+        this app. Sign-in is handled by Google; the app never sees your Google password.
+      </p>
+
+      <h2>Who can see it</h2>
+      <p>
+        Only you. Each account's records are kept apart from every other account's, and nothing you enter is shared with other
+        users or made public.
+      </p>
+
+      <h2>What it does not do</h2>
+      <ul>
+        <li>No advertising, no analytics, no tracking pixels.</li>
+        <li>No selling or sharing of your data with anyone.</li>
+        <li>
+          Exchange rates are fetched from public rate feeds (Frankfurter and the currency-api feed). Those requests carry a
+          currency code and a date, nothing about you.
+        </li>
+      </ul>
+
+      <h2>Deleting your data</h2>
+      <p>
+        Write to the address below and your account and every record in it will be deleted. Records you delete in the app are
+        removed from view immediately and kept only as a deleted row so that undo works.
+      </p>
+
+      <h2>Contact</h2>
+      <p><a href="mailto:abrahammurciano@gmail.com">abrahammurciano@gmail.com</a></p>
+
+      <p class="small">Last updated 1 January 2027.</p>
+    </main>
+  </body>
+</html>
