@@ -165,8 +165,8 @@ export default function SettingsScreen({
         <h2>Where you stand</h2>
         <div className="stat-grid">
           <div className="stat">
-            <div className="k">Maaser due</div>
-            <div className="v num">{money(summary.due, settings.currency)}</div>
+            <div className="k">{summary.due < 0 ? 'Maaser ahead' : 'Maaser due'}</div>
+            <div className="v num">{money(Math.abs(summary.due), settings.currency)}</div>
           </div>
           <div className="stat">
             <div className="k">Total income</div>
