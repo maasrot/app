@@ -245,6 +245,8 @@ a { color: inherit; }
   padding: 10px 0 2px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
 }
 .chips::-webkit-scrollbar { display: none; }
 .chip {

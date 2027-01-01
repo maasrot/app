@@ -8,9 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit",
-    "api:dev": "wrangler dev --config api/wrangler.toml --port 8787",
-    "api:deploy": "wrangler deploy --config api/wrangler.toml",
-    "icons": "python3 scripts/icons.py"
+    "api:dev": "DB_PATH=./data/maasrot.db tsx api/src/server.ts",
+    "icons": "python3 scripts/icons.py",
+    "api:start": "tsx api/src/server.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",

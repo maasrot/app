@@ -3,11 +3,12 @@ import { money, moneyParts } from '../lib/format'
 
 export default function Hero({ summary, currency }: { summary: Summary; currency: string }) {
   const { due, allocated, unallocated, given, expectedMaaser } = summary
-  const parts = moneyParts(due, currency)
   const total = Math.max(due, 0)
+  const parts = moneyParts(total, currency)
   const allocShare = total > 0 ? Math.min(allocated / total, 1) : 0
   const freeShare = total > 0 ? Math.min(Math.max(unallocated, 0) / total, 1) : 0
   const nothingOwed = due <= 0
+  const ahead = due < 0 ? -due : 0
 
   return (
     <section className="hero">
@@ -19,10 +20,14 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
       </div>
       <div className="hero-note">
         {nothingOwed ? (
-          <>You have given <strong>{money(given, currency)}</strong> so far.</>
+          ahead > 0 ? (
+            <>Nothing due. You are <strong>{money(ahead, currency)}</strong> ahead of what your income has taken so far.</>
+          ) : (
+            <>You have given <strong>{money(given, currency)}</strong> so far.</>
+          )
         ) : (
           <>
-            <strong>{money(allocated, currency)}</strong> is set aside, <strong>{money(unallocated, currency)}</strong> is
+            <strong>{money(allocated, currency)}</strong> is set aside, <strong>{money(Math.max(unallocated, 0), currency)}</strong> is
             not yet allocated.
           </>
         )}
@@ -41,7 +46,7 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
             </span>
             <span className="item">
               <span className="dot free" />
-              Unallocated <b>{money(unallocated, currency)}</b>
+              Unallocated <b>{money(Math.max(unallocated, 0), currency)}</b>
             </span>
           </div>
         </>
@@ -53,7 +58,7 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
         </span>
         {expectedMaaser > 0 ? (
           <span>
-            Expected <b>{money(expectedMaaser, currency)}</b>
+            Planned maaser <b>{money(expectedMaaser, currency)}</b>
           </span>
         ) : null}
       </div>
