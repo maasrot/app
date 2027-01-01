@@ -12,7 +12,7 @@ export default defineConfig({
       manifest: {
         name: 'Maasrot',
         short_name: 'Maasrot',
-        description: 'Track the maaser you owe, set it aside, and record what you give.',
+        description: 'Track the maaser you owe, what you have planned, and what you have given.',
         theme_color: '#191713',
         background_color: '#F7F3EC',
         display: 'standalone',

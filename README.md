@@ -1,6 +1,6 @@
 # Maasrot
 
-Track the maaser you owe, set it aside, and record what you give.
+Track the maaser you owe, what you have planned, and what you have given.
 
 - `src/` — the app (React + TypeScript, installable PWA, served from GitHub Pages)
 - `api/` — the API (Node + Hono, SQLite on a Fly volume)
