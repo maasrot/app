@@ -57,6 +57,7 @@ export interface Profile {
 export interface Settings {
   rateBp: number
   currency: string
+  currencyChosen: boolean
   profile: Profile
 }
 

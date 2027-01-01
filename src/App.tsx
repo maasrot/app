@@ -14,6 +14,7 @@ import SeriesScreen from './components/SeriesScreen'
 import SeriesSheet from './components/SeriesSheet'
 import SettingsScreen from './components/SettingsScreen'
 import SignIn from './components/SignIn'
+import FirstRun from './components/FirstRun'
 import Toast, { type ToastState } from './components/Toast'
 import { ChevronIcon, Logo, PlusIcon, RepeatIcon, SettingsIcon } from './components/Icons'
 
@@ -500,6 +501,14 @@ export default function App() {
           onDelete={sheet.series ? () => deleteSeries(sheet.series!.id) : undefined}
           onCreateTag={createTag}
           onClose={() => setSheet(null)}
+        />
+      ) : null}
+
+      {!state.settings.currencyChosen && state.totals.count === 0 ? (
+        <FirstRun
+          onDone={async () => {
+            await refresh()
+          }}
         />
       ) : null}
 

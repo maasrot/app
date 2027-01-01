@@ -29,6 +29,17 @@ if (hasTable('entries')) {
 
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
 
+if (hasTable('settings')) {
+  const settingsColumns = columnsOf('settings')
+  if (!settingsColumns.includes('currency_chosen')) {
+    db.exec('ALTER TABLE settings ADD COLUMN currency_chosen INTEGER NOT NULL DEFAULT 0')
+  }
+  // an account that already has records has plainly chosen: lock it
+  db.exec(`UPDATE settings SET currency_chosen = 1
+            WHERE currency_chosen = 0
+              AND EXISTS (SELECT 1 FROM entries e WHERE e.user_id = settings.user_id AND e.deleted_at IS NULL)`)
+}
+
 if (hasTable('series')) {
   const seriesColumns = columnsOf('series')
   if (!seriesColumns.includes('status')) {

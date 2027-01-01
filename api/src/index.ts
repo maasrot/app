@@ -706,9 +706,10 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
       name: string
       picture: string
     }>(),
-    env.DB.prepare('SELECT rate_bp, currency FROM settings WHERE user_id = ?').bind(userId).first<{
+    env.DB.prepare('SELECT rate_bp, currency, currency_chosen FROM settings WHERE user_id = ?').bind(userId).first<{
       rate_bp: number
       currency: string
+      currency_chosen: number
     }>(),
     env.DB.prepare('SELECT id, name, color FROM tags WHERE user_id = ? ORDER BY name').bind(userId).all<{
       id: string
@@ -753,6 +754,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
     settings: {
       rateBp: settings?.rate_bp ?? 1000,
       currency: settings?.currency ?? 'ILS',
+      currencyChosen: Boolean(settings?.currency_chosen) || totals.count > 0,
       profile: {
         email: user?.email ?? '',
         name: user?.name ?? '',
@@ -1025,8 +1027,24 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       await env.DB.prepare('UPDATE settings SET rate_bp = ?, updated_at = ? WHERE user_id = ?').bind(rate, now, userId).run()
     }
     if (body.currency) {
-      // the primary is fixed: changing it would need every record re-based at its own historical rate
-      return fail('Your primary currency cannot be changed.', 403)
+      const code = body.currency.toUpperCase()
+      if (!isCurrencyCode(code)) return fail('Unknown currency.')
+      const row = await env.DB.prepare('SELECT currency, currency_chosen FROM settings WHERE user_id = ?')
+        .bind(userId)
+        .first<{ currency: string; currency_chosen: number }>()
+      const used = await env.DB.prepare('SELECT count(*) AS n FROM entries WHERE user_id = ? AND deleted_at IS NULL')
+        .bind(userId)
+        .first<{ n: number }>()
+      if ((row?.currency_chosen ?? 0) === 1 || (used?.n ?? 0) > 0) {
+        // the primary is fixed: changing it would need every record re-based at its own historical rate
+        return fail('Your primary currency cannot be changed.', 403)
+      }
+      await env.DB.batch([
+        env.DB.prepare('UPDATE settings SET currency = ?, currency_chosen = 1, updated_at = ? WHERE user_id = ?').bind(code, now, userId),
+        env.DB.prepare('DELETE FROM currencies WHERE user_id = ?').bind(userId),
+        env.DB.prepare('INSERT OR IGNORE INTO currencies (user_id, code, created_at) VALUES (?, ?, ?)').bind(userId, code, now),
+      ])
+      return json({ ok: true, currency: code })
     }
     return json({ ok: true })
   }

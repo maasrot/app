@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS settings (
   user_id TEXT PRIMARY KEY,
   rate_bp INTEGER NOT NULL DEFAULT 1000,
   currency TEXT NOT NULL DEFAULT 'ILS',
+  currency_chosen INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
 
