@@ -46,11 +46,12 @@ export const ArrowDownIcon = ({ size = 18, className, style }: Props) => (
 export const ArrowUpIcon = ({ size = 18, className, style }: Props) => (
   <svg {...base(size)} className={className} style={style}><path d="M12 20V4M6 10l6-6 6 6" /></svg>
 )
+// paths from scripts/icons.py so the mark matches the app icon exactly
 export const Logo = ({ size = 26, className, style }: Props) => (
   <svg width={size} height={size} viewBox="0 0 48 48" className={className} style={style} aria-hidden="true">
     {/* the pie, missing a tenth */}
-    <path d="M24 30.5 L30.37 14.74 A17 17 0 1 1 17.63 14.74 Z" fill="currentColor" />
-    {/* the tenth, lifted out */}
-    <path d="M24 12.50 L19.88 2.30 A11 11 0 0 1 28.12 2.30 Z" fill="var(--accent, #2C6B57)" />
+    <path d="M24.00 25.08 L30.97 7.84 A18.60 18.60 0 1 1 17.03 7.84 Z" fill="currentColor" />
+    {/* the tenth, just clear of the gap */}
+    <path d="M24.00 22.92 L17.03 5.67 A18.60 18.60 0 0 1 30.97 5.67 Z" fill="var(--accent, #2C6B57)" />
   </svg>
 )

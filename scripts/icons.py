@@ -1,3 +1,9 @@
+"""Draws the Maasrot mark and writes every icon the app ships.
+
+The mark is a pie with a tenth taken out, the slice lifted clear of the gap. It is
+drawn at 4x and placed by its own bounding box, so the artwork sits centred with the
+same margin at every size and nothing important lands where a launcher mask cuts.
+"""
 import math
 from PIL import Image, ImageDraw
 
@@ -5,61 +11,90 @@ INK = (25, 23, 19, 255)
 PAPER = (247, 243, 236, 255)
 ACCENT = (44, 107, 87, 255)
 
-GAP_START, GAP_END = 248, 292          # a tenth, at the top; 0 = east, clockwise
-# geometry as fractions of the canvas, shared by the PNG icons and the SVG mark
-PIE_R, PIE_CY = 0.354, 0.635
-SLICE_R, SLICE_CY = 0.229, 0.26
+GAP = 44.0                      # degrees of the pie that are missing
+GAP_A, GAP_B = 270 - GAP / 2, 270 + GAP / 2   # 0 = east, clockwise; 270 = top
+LIFT = 0.035                    # how far the slice sits above the pie centre
+PIE_R = 0.30                    # radius as a fraction of the mark box
 
 
-def draw_mark(size, bg, ink, accent, scale=1.0, rounded=True):
+def mark_layer(px=1024, ink=INK, accent=ACCENT):
+    """The mark alone on a transparent square, drawn big and then trimmed to its box."""
+    S = px
+    layer = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    cx = cy = S / 2
+    r = S * PIE_R
+
+    # the pie, with the slice's wedge missing (pieslice runs clockwise from start to end)
+    d.pieslice([cx - r, cy - r, cx + r, cy + r], GAP_B, GAP_A, fill=ink)
+    # the slice, lifted just clear of the gap along the same angles
+    sy = cy - S * LIFT
+    d.pieslice([cx - r, sy - r, cx + r, sy + r], GAP_A, GAP_B, fill=accent)
+
+    box = layer.getbbox()
+    return layer.crop(box)
+
+
+def icon(size, bg, height=0.62, ink=INK, accent=ACCENT, radius=0.0):
+    """A full-bleed icon: background, then the mark scaled to `height` of the canvas."""
     S = size * 4
-    img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    if bg:
-        if rounded:
-            d.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.22), fill=bg)
-        else:
-            d.rectangle([0, 0, S, S], fill=bg)
+    img = Image.new('RGBA', (S, S), bg)
+    if radius:
+        img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * radius), fill=bg)
 
-    cx = S / 2
-    r = S * PIE_R * scale
-    cy = S * PIE_CY
-    d.pieslice([cx - r, cy - r, cx + r, cy + r], GAP_END, GAP_START, fill=ink)
-
-    sr = S * SLICE_R * scale
-    scy = S * SLICE_CY
-    d.pieslice([cx - sr, scy - sr, cx + sr, scy + sr], GAP_START, GAP_END, fill=accent)
+    mark = mark_layer(1024, ink, accent)
+    target = int(S * height)
+    w = max(1, round(mark.width * target / mark.height))
+    mark = mark.resize((w, target), Image.LANCZOS)
+    img.alpha_composite(mark, ((S - w) // 2, (S - target) // 2))
     return img.resize((size, size), Image.LANCZOS)
 
 
-def svg_paths():
-    cx, cy, r = 24.0, 30.5, 17.0
-    def pt(angle, rr):
-        a = math.radians(angle)
-        return (cx + rr * math.cos(a), cy + rr * math.sin(a))
-    b1, b2 = pt(GAP_START, r), pt(GAP_END, r)
-    body = f"M{cx} {cy} L{b2[0]:.2f} {b2[1]:.2f} A{r} {r} 0 1 1 {b1[0]:.2f} {b1[1]:.2f} Z"
+def mark_paths(box=48.0, height=0.62):
+    """The two path strings (pie, lifted slice) in a square box, sized to `height`."""
+    cx = cy = box / 2
+    r = box * PIE_R
+    sy = cy - box * LIFT
+    xs, ys = [], []
+    for a in range(0, 360, 5):
+        xs.append(cx + r * math.cos(math.radians(a)))
+        ys.append(cy + r * math.sin(math.radians(a)))
+        ys.append(sy + r * math.sin(math.radians(a)))
+    left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
+    scale = (box * height) / (bottom - top)
+    ox = box / 2 - ((left + right) / 2) * scale
+    oy = box / 2 - ((top + bottom) / 2) * scale
+    rr = r * scale
 
-    scy, sr = 12.5, 11.0
-    def spt(angle):
+    def p(angle, ccy):
         a = math.radians(angle)
-        return (cx + sr * math.cos(a), scy + sr * math.sin(a))
-    s1, s2 = spt(GAP_START), spt(GAP_END)
-    wedge = f"M{cx} {scy:.2f} L{s1[0]:.2f} {s1[1]:.2f} A{sr} {sr} 0 0 1 {s2[0]:.2f} {s2[1]:.2f} Z"
+        return f"{(cx + r * math.cos(a)) * scale + ox:.2f} {(ccy + r * math.sin(a)) * scale + oy:.2f}"
+
+    c = f"{cx * scale + ox:.2f} {cy * scale + oy:.2f}"
+    s = f"{cx * scale + ox:.2f} {sy * scale + oy:.2f}"
+    body = f"M{c} L{p(GAP_B, cy)} A{rr:.2f} {rr:.2f} 0 1 1 {p(GAP_A, cy)} Z"
+    wedge = f"M{s} L{p(GAP_A, sy)} A{rr:.2f} {rr:.2f} 0 0 1 {p(GAP_B, sy)} Z"
     return body, wedge
 
 
-body, wedge = svg_paths()
-open('public/favicon.svg', 'w').write(f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="11" fill="#F7F3EC"/>
+def svg():
+    body, wedge = mark_paths(48.0, 0.62)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" fill="#F7F3EC"/>
   <path d="{body}" fill="#191713"/>
   <path d="{wedge}" fill="#2C6B57"/>
 </svg>
-''')
+'''
 
-draw_mark(192, PAPER, INK, ACCENT).save('public/icons/icon-192.png')
-draw_mark(512, PAPER, INK, ACCENT).save('public/icons/icon-512.png')
-draw_mark(512, INK, PAPER, ACCENT, scale=0.86, rounded=False).save('public/icons/icon-maskable-512.png')
-draw_mark(180, PAPER, INK, ACCENT, rounded=False).save('public/apple-touch-icon.png')
-print(body)
-print(wedge)
+
+if __name__ == '__main__':
+    # any: shown as-is; maskable: Android crops the outer sixth, so it gets more room
+    icon(192, PAPER, height=0.62).save('public/icons/icon-192.png')
+    icon(512, PAPER, height=0.62).save('public/icons/icon-512.png')
+    icon(512, PAPER, height=0.56).save('public/icons/icon-maskable-512.png')
+    icon(192, PAPER, height=0.56).save('public/icons/icon-maskable-192.png')
+    icon(180, PAPER, height=0.60).save('public/apple-touch-icon.png')
+    open('public/favicon.svg', 'w').write(svg())
+    print('icons written')
