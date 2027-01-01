@@ -95,8 +95,9 @@ export function money(minor: number, currency = 'ILS'): string {
   }
 }
 
+/** A transaction amount with its sign: donations go out, income comes in. */
 export function signed(minor: number, kind: 'income' | 'donation', currency = 'ILS'): string {
-  return `${kind === 'donation' ? '−' : ''}${money(Math.abs(minor), currency)}`
+  return `${kind === 'donation' ? '−' : '+'}${money(Math.abs(minor), currency)}`
 }
 
 export function amountInput(minor: number, currency = 'ILS'): string {

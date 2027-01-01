@@ -1,6 +1,6 @@
 import Sheet from './Sheet'
 import type { Entry, Tag } from '../lib/types'
-import { longDate, money, percent } from '../lib/format'
+import { longDate, money, percent, signed } from '../lib/format'
 
 interface Props {
   entry: Entry
@@ -32,12 +32,15 @@ export default function DetailSheet({ entry, tags, currency, onEdit, onDelete, o
         </>
       }
     >
-      <div className="hero-amount num" style={{ fontSize: 40, marginTop: 4 }}>
-        {money(entry.amountPrimary ?? entry.amount, currency)}
+      <div
+        className="hero-amount num"
+        style={{ fontSize: 40, marginTop: 4, color: isIncome ? 'var(--pos)' : 'var(--neg)' }}
+      >
+        {signed(entry.amountPrimary ?? entry.amount, entry.kind, currency)}
       </div>
       {entry.currency && entry.currency !== currency ? (
         <div className="small" style={{ marginTop: 2 }}>
-          {money(entry.amount, entry.currency)} at 1 {entry.currency} = {entry.rate} {currency}
+          {signed(entry.amount, entry.kind, entry.currency)} at 1 {entry.currency} = {entry.rate} {currency}
         </div>
       ) : null}
       <div className="hero-note" style={{ marginBottom: 18 }}>

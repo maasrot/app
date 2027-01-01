@@ -1,5 +1,5 @@
 import type { Entry, Tag } from '../lib/types'
-import { money, monthKey, monthLabel, shortDate } from '../lib/format'
+import { money, monthKey, monthLabel, shortDate, signed } from '../lib/format'
 import { RepeatIcon } from './Icons'
 
 interface Props {
@@ -48,12 +48,10 @@ export default function EntryList({ entries, tags, currency, onSelect, monthNet 
                 <button className="row" key={e.id} onClick={() => onSelect(e)}>
                   <span className="row-title">{e.title || (e.kind === 'income' ? 'Income' : 'Donation')}</span>
                   <span className={`amount num ${e.kind}${e.status === 'planned' ? ' planned' : ''}`}>
-                    {e.kind === 'donation' ? '−' : ''}
-                    {money(e.amountPrimary ?? e.amount, currency)}
+                    {signed(e.amountPrimary ?? e.amount, e.kind, currency)}
                     {e.currency && e.currency !== currency ? (
                       <span className="small" style={{ display: 'block', fontSize: 11, opacity: 0.6, fontWeight: 400 }}>
-                        {e.kind === 'donation' ? '−' : ''}
-                        {money(e.amount, e.currency)}
+                        {signed(e.amount, e.kind, e.currency)}
                       </span>
                     ) : null}
                   </span>

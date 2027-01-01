@@ -1,5 +1,5 @@
 import type { Series, Tag } from '../lib/types'
-import { money, seriesSummary, shortDate } from '../lib/format'
+import { seriesSummary, shortDate, signed } from '../lib/format'
 
 interface Props {
   series: Series[]
@@ -39,8 +39,8 @@ export default function SeriesScreen({ series, tags, currency, onEdit, onToggle,
                   </div>
                 </button>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <span className={`amt num ${s.kind}`} style={{ color: s.kind === 'donation' ? 'var(--accent)' : 'var(--ink)' }}>
-                    {money(s.amount, currency)}
+                  <span className={`amt num ${s.kind}`} style={{ color: s.kind === 'donation' ? 'var(--neg)' : 'var(--pos)' }}>
+                    {signed(s.amount, s.kind, currency)}
                   </span>
                   <button
                     className={`switch${s.active ? ' on' : ''}`}
