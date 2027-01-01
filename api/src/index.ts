@@ -47,6 +47,7 @@ interface SeriesRow {
   end_date: string | null
   active: number
   status?: EntryStatus
+  currency?: string
   rate_mode: 'current' | 'fixed'
   rate_bp: number | null
   last_generated: string | null
@@ -103,25 +104,87 @@ function convertToPrimary(amountMinor: number, code: string, primary: string, ra
   return Math.round(major * rate * 10 ** decimals(primary))
 }
 
-/** Rates come from Frankfurter (ECB reference rates) when RATE_SOURCE says so. */
-async function lookupRate(from: string, to: string, date?: string | null): Promise<{ rate: number | null; date: string | null; source: string }> {
-  const source = (typeof process !== 'undefined' && process.env?.RATE_SOURCE) || 'manual'
-  const base = from.toUpperCase()
-  const quote = to.toUpperCase()
-  if (base === quote) return { rate: 1, date: date ?? iso(new Date()), source: 'same' }
-  if (source !== 'frankfurter') return { rate: null, date: null, source: 'manual' }
-  try {
-    const qs = new URLSearchParams({ base, quotes: quote })
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) qs.set('date', date)
-    const res = await fetch(`https://api.frankfurter.dev/v2/rates?${qs.toString()}`)
-    if (!res.ok) return { rate: null, date: null, source: 'frankfurter' }
-    const rows = (await res.json()) as { date?: string; base?: string; quote?: string; rate?: number }[]
-    const row = Array.isArray(rows) ? rows.find((r) => (r.quote ?? '').toUpperCase() === quote) : undefined
-    const rate = row?.rate
-    return { rate: typeof rate === 'number' && rate > 0 ? rate : null, date: row?.date ?? null, source: 'frankfurter' }
-  } catch {
-    return { rate: null, date: null, source: 'frankfurter' }
+/* Rates, in order of preference. Both are keyless and both carry ILS and history.
+   Frankfurter publishes ECB reference rates; the exchange-api feed is a daily
+   snapshot built from several sources. If one is down or has no rate for the day,
+   the next is tried. Nothing is guessed: no rate means no rate. */
+const rateCache = new Map<string, { rate: number | null; date: string | null; source: string; at: number }>()
+
+async function fromFrankfurter(base: string, quote: string, date?: string | null) {
+  const qs = new URLSearchParams({ base, quotes: quote })
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) qs.set('date', date)
+  const res = await fetch(`https://api.frankfurter.dev/v2/rates?${qs.toString()}`)
+  if (!res.ok) return null
+  const rows = (await res.json()) as { date?: string; quote?: string; rate?: number }[]
+  const row = Array.isArray(rows) ? rows.find((r) => (r.quote ?? '').toUpperCase() === quote) : undefined
+  if (!row || typeof row.rate !== 'number' || !(row.rate > 0)) return null
+  return { rate: row.rate, date: row.date ?? date ?? null }
+}
+
+async function fromExchangeApi(base: string, quote: string, date?: string | null) {
+  const b = base.toLowerCase()
+  const q = quote.toLowerCase()
+  const version = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : 'latest'
+  const hosts = [
+    `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${version}/v1/currencies/${b}.json`,
+    `https://${version}.currency-api.pages.dev/v1/currencies/${b}.json`,
+  ]
+  for (const url of hosts) {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) continue
+      const body = (await res.json()) as Record<string, unknown> & { date?: string }
+      const table = body[b] as Record<string, number> | undefined
+      const rate = table?.[q]
+      if (typeof rate === 'number' && rate > 0) return { rate, date: body.date ?? date ?? null }
+    } catch {
+      /* try the next host */
+    }
   }
+  return null
+}
+
+async function lookupRate(
+  from: string,
+  to: string,
+  date?: string | null,
+): Promise<{ rate: number | null; date: string | null; source: string }> {
+  const base = (from || '').toUpperCase()
+  const quote = (to || '').toUpperCase()
+  if (!base || !quote) return { rate: null, date: null, source: 'none' }
+  if (base === quote) return { rate: 1, date: date ?? iso(new Date()), source: 'same' }
+
+  const mode = (typeof process !== 'undefined' && process.env?.RATE_SOURCE) || 'auto'
+  if (mode === 'manual') return { rate: null, date: null, source: 'manual' }
+
+  const key = `${base}|${quote}|${date ?? 'latest'}`
+  const hit = rateCache.get(key)
+  const ttl = date ? 24 * 3600 * 1000 : 60 * 60 * 1000
+  if (hit && Date.now() - hit.at < ttl) return { rate: hit.rate, date: hit.date, source: hit.source }
+
+  const sources: { name: string; run: () => Promise<{ rate: number; date: string | null } | null> }[] = []
+  if (mode === 'auto' || mode === 'frankfurter') {
+    sources.push({ name: 'frankfurter', run: () => fromFrankfurter(base, quote, date) })
+  }
+  if (mode === 'auto' || mode === 'exchange-api') {
+    sources.push({ name: 'exchange-api', run: () => fromExchangeApi(base, quote, date) })
+  }
+
+  for (const source of sources) {
+    try {
+      const found = await source.run()
+      if (found) {
+        const result = { rate: found.rate, date: found.date, source: source.name }
+        rateCache.set(key, { ...result, at: Date.now() })
+        return result
+      }
+    } catch {
+      /* the next source gets a turn */
+    }
+  }
+  const miss = { rate: null, date: null, source: 'none' }
+  rateCache.set(key, { ...miss, at: Date.now() - ttl + 60_000 })
+  return miss
 }
 
 interface Claims {
@@ -642,7 +705,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
     }>(),
     env.DB.prepare(
       `SELECT id, kind, amount, title, note, freq, interval_n, weekday, day_of_month, start_date, end_date,
-              active, status, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? ORDER BY created_at DESC`,
+              active, status, currency, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? ORDER BY created_at DESC`,
     )
       .bind(userId)
       .all<SeriesRow>(),
@@ -706,6 +769,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
         endDate: s.end_date,
         active: Boolean(s.active),
         status: s.status === 'confirmed' ? 'confirmed' : 'planned',
+        currency: s.currency || settings?.currency || 'ILS',
         rateMode: s.rate_mode,
         rateBp: s.rate_bp,
         nextDate: next,
@@ -759,7 +823,7 @@ async function materialise(env: Env, userId: string): Promise<void> {
   const today = iso(new Date())
   const series = await env.DB.prepare(
     `SELECT id, kind, amount, title, note, freq, interval_n, weekday, day_of_month, start_date, end_date,
-            active, status, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? AND active = 1`,
+            active, status, currency, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? AND active = 1`,
   )
     .bind(userId)
     .all<SeriesRow>()
@@ -782,37 +846,63 @@ async function materialise(env: Env, userId: string): Promise<void> {
       }
       continue
     }
-    const now = new Date().toISOString()
+    const code = (s.currency || primary).toUpperCase()
     const rate = s.rate_mode === 'fixed' && s.rate_bp != null ? s.rate_bp : currentRate
-    const statements = dates.map((date) => {
-      const maaser = s.kind === 'income' ? Math.round((s.amount * rate) / 10000) : null
-      return env.DB.prepare(
-        `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate,
-                              amount_primary, series_id, occurrence_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING`,
-      ).bind(
-        crypto.randomUUID(),
-        userId,
-        s.kind,
-        s.amount,
-        date,
-        s.status === 'confirmed' ? 'confirmed' : 'planned',
-        s.title,
-        s.note,
-        s.kind === 'income' ? rate : null,
-        maaser,
-        primary,
-        1,
-        s.amount,
-        s.id,
-        date,
-        now,
-        now,
+    const now = new Date().toISOString()
+    const statements: D1Stmt[] = []
+    let lastDone = s.last_generated ?? null
+    let waitingFor: string | null = null
+
+    for (const date of dates) {
+      let fx = 1
+      if (code !== primary) {
+        const found = await lookupRate(code, primary, date)
+        if (!found.rate) {
+          // no rate for this day from any source: leave the occurrence for a later run,
+          // which will come back to this date and fetch that day's rate then
+          waitingFor = date
+          break
+        }
+        fx = found.rate
+      }
+      const amountPrimary = code === primary ? s.amount : convertToPrimary(s.amount, code, primary, fx)
+      const maaser = s.kind === 'income' ? Math.round((amountPrimary * rate) / 10000) : null
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, currency, rate,
+                                amount_primary, series_id, occurrence_key, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT DO NOTHING`,
+        ).bind(
+          crypto.randomUUID(),
+          userId,
+          s.kind,
+          s.amount,
+          date,
+          s.status === 'confirmed' ? 'confirmed' : 'planned',
+          s.title,
+          s.note,
+          s.kind === 'income' ? rate : null,
+          maaser,
+          code,
+          fx,
+          amountPrimary,
+          s.id,
+          date,
+          now,
+          now,
+        ),
       )
-    })
-    await env.DB.batch(statements)
-    await env.DB.prepare('UPDATE series SET last_generated = ? WHERE id = ?').bind(dates[dates.length - 1], s.id).run()
+      lastDone = date
+    }
+
+    if (statements.length) await env.DB.batch(statements)
+    if (lastDone && lastDone !== s.last_generated) {
+      await env.DB.prepare('UPDATE series SET last_generated = ? WHERE id = ?').bind(lastDone, s.id).run()
+    }
+    if (waitingFor) {
+      console.warn(`series ${s.id}: waiting for a ${code}->${primary} rate on ${waitingFor}`)
+    }
   }
 }
 
@@ -1142,16 +1232,25 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       active?: boolean
       status?: EntryStatus
       tagIds?: string[]
+      currency?: string
     }
     if (!body.amount || body.amount <= 0) return fail('Amount must be more than zero.')
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)) return fail('Start date is required.')
+    const settingsRow = await env.DB.prepare('SELECT currency FROM settings WHERE user_id = ?')
+      .bind(userId)
+      .first<{ currency: string }>()
+    const primaryCode = settingsRow?.currency ?? 'ILS'
+    const seriesCode = (body.currency || primaryCode).toUpperCase()
+    if (!isCurrencyCode(seriesCode)) return fail('Unknown currency.')
+    const listed = await env.DB.prepare('SELECT code FROM currencies WHERE user_id = ? AND code = ?').bind(userId, seriesCode).first()
+    if (!listed) return fail('That currency is not in your list.')
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO series (id, user_id, kind, amount, title, note, freq, interval_n, weekday, day_of_month,
-                             start_date, end_date, active, status, rate_mode, rate_bp, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', NULL, ?, ?)`,
+                             start_date, end_date, active, status, currency, rate_mode, rate_bp, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', NULL, ?, ?)`,
       ).bind(
         id,
         userId,
@@ -1167,6 +1266,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.endDate,
         body.active === false ? 0 : 1,
         body.status === 'confirmed' ? 'confirmed' : 'planned',
+        seriesCode,
         now,
         now,
       ),
@@ -1199,11 +1299,12 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       active: boolean
       status: EntryStatus
       tagIds: string[]
+      currency: string
     }>
     const statements = [
       env.DB.prepare(
         `UPDATE series SET kind = ?, amount = ?, title = ?, note = ?, freq = ?, interval_n = ?, weekday = ?,
-                           day_of_month = ?, start_date = ?, end_date = ?, active = ?, status = ?, updated_at = ?
+                           day_of_month = ?, start_date = ?, end_date = ?, active = ?, status = ?, currency = ?, updated_at = ?
          WHERE id = ? AND user_id = ?`,
       ).bind(
         body.kind ?? existing.kind,
@@ -1218,6 +1319,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.endDate !== undefined ? body.endDate : existing.end_date,
         body.active === undefined ? existing.active : body.active ? 1 : 0,
         body.status === undefined ? existing.status ?? 'planned' : body.status === 'confirmed' ? 'confirmed' : 'planned',
+        body.currency ? body.currency.toUpperCase() : existing.currency ?? '',
         new Date().toISOString(),
         id,
         userId,

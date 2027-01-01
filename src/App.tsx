@@ -494,6 +494,7 @@ export default function App() {
           defaultKind={sheet.kind}
           rateBp={state.settings.rateBp}
           currency={currency}
+          currencies={state.currencies}
           tags={state.tags}
           onSave={saveSeries}
           onDelete={sheet.series ? () => deleteSeries(sheet.series!.id) : undefined}

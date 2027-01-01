@@ -33,6 +33,7 @@ export default function SeriesScreen({ series, tags, currency, onEdit, onToggle,
                   <div className="when">
                     {seriesSummary(s)}
                     {s.nextDate ? ` · next ${shortDate(s.nextDate)}` : ''}
+                    {s.currency && s.currency !== currency ? ` · in ${s.currency}` : ''}
                     {s.status === 'confirmed' ? ' · counts straight away' : ' · you confirm each one'}
                     {!s.active ? ' · paused' : ''}
                   </div>

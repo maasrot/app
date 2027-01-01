@@ -35,6 +35,7 @@ export interface Series {
   endDate: string | null
   active: boolean
   status: Status
+  currency: string
   rateMode: 'current' | 'fixed'
   rateBp: number | null
   nextDate: string | null
@@ -135,4 +136,5 @@ export interface SeriesInput {
   active: boolean
   status: Status
   tagIds: string[]
+  currency: string
 }

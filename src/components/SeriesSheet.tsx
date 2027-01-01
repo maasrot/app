@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Sheet from './Sheet'
-import type { Freq, Kind, Series, SeriesInput, Tag } from '../lib/types'
+import type { CurrencyList, Freq, Kind, Series, SeriesInput, Tag } from '../lib/types'
 import { amountInput, money, parseAmount, percent, todayIso } from '../lib/format'
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -10,6 +10,7 @@ interface Props {
   defaultKind: Kind
   rateBp: number
   currency: string
+  currencies: CurrencyList
   tags: Tag[]
   onSave: (input: SeriesInput) => Promise<void>
   onDelete?: () => Promise<void>
@@ -17,9 +18,22 @@ interface Props {
   onClose: () => void
 }
 
-export default function SeriesSheet({ initial, defaultKind, rateBp, currency, tags, onSave, onDelete, onCreateTag, onClose }: Props) {
+export default function SeriesSheet({
+  initial,
+  defaultKind,
+  rateBp,
+  currency,
+  currencies,
+  tags,
+  onSave,
+  onDelete,
+  onCreateTag,
+  onClose,
+}: Props) {
+  const primary = currencies.primary || currency
+  const [code, setCode] = useState<string>(initial?.currency ?? primary)
   const [kind, setKind] = useState<Kind>(initial?.kind ?? defaultKind)
-  const [amountText, setAmountText] = useState(initial ? amountInput(initial.amount) : '')
+  const [amountText, setAmountText] = useState(initial ? amountInput(initial.amount, initial.currency ?? primary) : '')
   const [title, setTitle] = useState(initial?.title ?? '')
   const [freq, setFreq] = useState<Freq>(initial?.freq ?? 'monthly')
   const [interval, setInterval] = useState(String(initial?.interval ?? 1))
@@ -34,7 +48,7 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const amount = parseAmount(amountText)
+  const amount = parseAmount(amountText, code)
   const maaser = amount == null ? 0 : Math.round((amount * rateBp) / 10000)
 
   const addTag = async () => {
@@ -73,6 +87,7 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
         active: initial?.active ?? true,
         status,
         tagIds,
+        currency: code,
       })
       onClose()
     } catch (e) {
@@ -102,18 +117,42 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
 
       <div className="field">
         <label htmlFor="samount">Amount</label>
-        <input
-          id="samount"
-          className="input amount-input num"
-          value={amountText}
-          onChange={(e) => setAmountText(e.target.value)}
-          inputMode="decimal"
-          placeholder="0"
-        />
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input
+            id="samount"
+            className="input amount-input num"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+            inputMode="decimal"
+            placeholder="0"
+            style={{ flex: 1 }}
+          />
+          {currencies.codes.length > 1 ? (
+            <select
+              className="input"
+              aria-label="Currency"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              style={{ width: 96 }}
+            >
+              {currencies.codes.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+        {code !== primary ? (
+          <div className="hint">
+            Each occurrence is converted to {primary} at the rate for its own date. If no rate can be fetched that day,
+            the record waits and is added on a later try.
+          </div>
+        ) : null}
         {kind === 'income' ? (
           <div className="hint">
             Each occurrence takes maaser at the rate in force that day. At today's <b>{percent(rateBp)}</b> that is{' '}
-            <b>{money(maaser, currency)}</b>.
+            <b>{money(maaser, primary)}</b>.
           </div>
         ) : null}
       </div>

@@ -34,6 +34,10 @@ if (hasTable('series')) {
   if (!seriesColumns.includes('status')) {
     db.exec("ALTER TABLE series ADD COLUMN status TEXT NOT NULL DEFAULT 'planned'")
   }
+  if (!seriesColumns.includes('currency')) {
+    db.exec("ALTER TABLE series ADD COLUMN currency TEXT NOT NULL DEFAULT ''")
+  }
+  db.exec("UPDATE series SET currency = IFNULL((SELECT s.currency FROM settings s WHERE s.user_id = series.user_id), 'ILS') WHERE currency = ''")
 }
 
 // older records were all in the account's primary currency at a rate of one

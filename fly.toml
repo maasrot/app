@@ -5,7 +5,7 @@ primary_region = "fra"
 
 [env]
   PORT = "8080"
-  RATE_SOURCE = "frankfurter"
+  RATE_SOURCE = "auto"
   DB_PATH = "/data/maasrot.db"
   ALLOWED_ORIGINS = "https://maasrot.github.io,http://localhost:5173,http://localhost:4173"
 
