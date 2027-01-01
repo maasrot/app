@@ -43,6 +43,7 @@ interface SeriesRow {
   start_date: string
   end_date: string | null
   active: number
+  status?: EntryStatus
   rate_mode: 'current' | 'fixed'
   rate_bp: number | null
   last_generated: string | null
@@ -286,7 +287,7 @@ async function loadState(env: Env, userId: string) {
       .all<EntryRow>(),
     env.DB.prepare(
       `SELECT id, kind, amount, title, note, freq, interval_n, weekday, day_of_month, start_date, end_date,
-              active, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? ORDER BY created_at DESC`,
+              active, status, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? ORDER BY created_at DESC`,
     )
       .bind(userId)
       .all<SeriesRow>(),
@@ -362,6 +363,7 @@ async function loadState(env: Env, userId: string) {
         startDate: s.start_date,
         endDate: s.end_date,
         active: Boolean(s.active),
+        status: s.status === 'confirmed' ? 'confirmed' : 'planned',
         rateMode: s.rate_mode,
         rateBp: s.rate_bp,
         nextDate: next,
@@ -381,7 +383,7 @@ async function materialise(env: Env, userId: string): Promise<void> {
   const today = iso(new Date())
   const series = await env.DB.prepare(
     `SELECT id, kind, amount, title, note, freq, interval_n, weekday, day_of_month, start_date, end_date,
-            active, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? AND active = 1`,
+            active, status, rate_mode, rate_bp, last_generated FROM series WHERE user_id = ? AND active = 1`,
   )
     .bind(userId)
     .all<SeriesRow>()
@@ -410,7 +412,7 @@ async function materialise(env: Env, userId: string): Promise<void> {
       return env.DB.prepare(
         `INSERT INTO entries (id, user_id, kind, amount, date, status, title, note, rate_bp, maaser, series_id,
                               occurrence_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'planned', ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT DO NOTHING`,
       ).bind(
         crypto.randomUUID(),
@@ -418,6 +420,7 @@ async function materialise(env: Env, userId: string): Promise<void> {
         s.kind,
         s.amount,
         date,
+        s.status === 'confirmed' ? 'confirmed' : 'planned',
         s.title,
         s.note,
         s.kind === 'income' ? rate : null,
@@ -655,6 +658,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       startDate: string
       endDate: string | null
       active?: boolean
+      status?: EntryStatus
       tagIds?: string[]
     }
     if (!body.amount || body.amount <= 0) return fail('Amount must be more than zero.')
@@ -664,8 +668,8 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO series (id, user_id, kind, amount, title, note, freq, interval_n, weekday, day_of_month,
-                             start_date, end_date, active, rate_mode, rate_bp, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', NULL, ?, ?)`,
+                             start_date, end_date, active, status, rate_mode, rate_bp, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', NULL, ?, ?)`,
       ).bind(
         id,
         userId,
@@ -680,6 +684,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.startDate,
         body.endDate,
         body.active === false ? 0 : 1,
+        body.status === 'confirmed' ? 'confirmed' : 'planned',
         now,
         now,
       ),
@@ -710,12 +715,13 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       startDate: string
       endDate: string | null
       active: boolean
+      status: EntryStatus
       tagIds: string[]
     }>
     const statements = [
       env.DB.prepare(
         `UPDATE series SET kind = ?, amount = ?, title = ?, note = ?, freq = ?, interval_n = ?, weekday = ?,
-                           day_of_month = ?, start_date = ?, end_date = ?, active = ?, updated_at = ?
+                           day_of_month = ?, start_date = ?, end_date = ?, active = ?, status = ?, updated_at = ?
          WHERE id = ? AND user_id = ?`,
       ).bind(
         body.kind ?? existing.kind,
@@ -729,6 +735,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
         body.startDate ?? existing.start_date,
         body.endDate !== undefined ? body.endDate : existing.end_date,
         body.active === undefined ? existing.active : body.active ? 1 : 0,
+        body.status === undefined ? existing.status ?? 'planned' : body.status === 'confirmed' ? 'confirmed' : 'planned',
         new Date().toISOString(),
         id,
         userId,

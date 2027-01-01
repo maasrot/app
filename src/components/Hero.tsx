@@ -27,7 +27,7 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
           )
         ) : (
           <>
-            <strong>{money(allocated, currency)}</strong> is set aside, <strong>{money(Math.max(unallocated, 0), currency)}</strong> is
+            <strong>{money(allocated, currency)}</strong> is planned, <strong>{money(Math.max(unallocated, 0), currency)}</strong> is
             not yet allocated.
           </>
         )}
@@ -42,7 +42,7 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
           <div className="legend">
             <span className="item">
               <span className="dot alloc" />
-              Set aside <b>{money(allocated, currency)}</b>
+              Planned <b>{money(allocated, currency)}</b>
             </span>
             <span className="item">
               <span className="dot free" />

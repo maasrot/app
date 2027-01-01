@@ -28,6 +28,7 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
   const [startDate, setStartDate] = useState(initial?.startDate ?? todayIso())
   const [hasEnd, setHasEnd] = useState(Boolean(initial?.endDate))
   const [endDate, setEndDate] = useState(initial?.endDate ?? '')
+  const [status, setStatus] = useState<'confirmed' | 'planned'>(initial?.status ?? 'planned')
   const [tagIds, setTagIds] = useState<string[]>(initial?.tagIds ?? [])
   const [newTag, setNewTag] = useState('')
   const [busy, setBusy] = useState(false)
@@ -70,6 +71,7 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
         startDate,
         endDate: hasEnd && endDate ? endDate : null,
         active: initial?.active ?? true,
+        status,
         tagIds,
       })
       onClose()
@@ -119,6 +121,23 @@ export default function SeriesSheet({ initial, defaultKind, rateBp, currency, ta
       <div className="field">
         <label htmlFor="stitle">{kind === 'income' ? 'From' : 'To'}</label>
         <input id="stitle" className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind === 'income' ? 'Salary, a client' : 'Who you give to'} />
+      </div>
+
+      <div className="field">
+        <label>Each occurrence is</label>
+        <div className="seg">
+          <button className={status === 'planned' ? 'on' : ''} onClick={() => setStatus('planned')} type="button">
+            Planned
+          </button>
+          <button className={status === 'confirmed' ? 'on' : ''} onClick={() => setStatus('confirmed')} type="button">
+            {kind === 'income' ? 'Received' : 'Given'}
+          </button>
+        </div>
+        <div className="hint">
+          {status === 'planned'
+            ? 'Use planned when you pay it yourself and confirm it once the money moves.'
+            : 'Use ' + (kind === 'income' ? 'received' : 'given') + ' when it happens on its own, like a standing order, so it counts straight away.'}
+        </div>
       </div>
 
       <div className="field">

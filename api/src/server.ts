@@ -16,6 +16,12 @@ db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
 
+// columns added after the first deploy; CREATE TABLE IF NOT EXISTS leaves older databases alone
+const seriesColumns = db.prepare('PRAGMA table_info(series)').all() as { name: string }[]
+if (!seriesColumns.some((c) => c.name === 'status')) {
+  db.exec("ALTER TABLE series ADD COLUMN status TEXT NOT NULL DEFAULT 'planned'")
+}
+
 const env: Env = {
   DB: d1FromSqlite(db),
   JWT_SECRET: process.env.JWT_SECRET || 'dev-secret-change-me',

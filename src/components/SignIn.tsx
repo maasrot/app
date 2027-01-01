@@ -75,7 +75,7 @@ export default function SignIn({ onSignedIn }: { onSignedIn: (state: State) => v
     <div className="signin">
       <Logo size={72} className="mark" />
       <h1>Maasrot</h1>
-      <p>The maaser you owe, what you have set aside, and what you have given.</p>
+      <p>The maaser you owe, what you have planned, and what you have given.</p>
       <div className="gbtn-wrap" ref={buttonRef} />
       {!googleClientId ? <div className="small">Google sign-in is not configured yet.</div> : null}
       {devAuth ? (

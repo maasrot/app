@@ -82,7 +82,7 @@ export default function SettingsScreen({ settings, summary, tags, onSaveRate, on
             <div className="v num">{money(summary.incomeMaaser, settings.currency)}</div>
           </div>
           <div className="stat">
-            <div className="k">Set aside</div>
+            <div className="k">Planned</div>
             <div className="v num">{money(summary.allocated, settings.currency)}</div>
           </div>
         </div>

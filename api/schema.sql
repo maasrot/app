@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS series (
   start_date TEXT NOT NULL,
   end_date TEXT,
   active INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','confirmed')),
   rate_mode TEXT NOT NULL DEFAULT 'current',
   rate_bp INTEGER,
   last_generated TEXT,
