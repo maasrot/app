@@ -98,15 +98,30 @@ export default function App() {
   )
   const signedIn = state !== null
 
+  // a share can be withdrawn while it is open: drop back to your own account instead of breaking
+  const dropWithdrawn = useCallback(() => {
+    localStorage.removeItem('maasrot.account')
+    setActiveAccount(null)
+    setAccountId(null)
+    setToast({ message: 'That account is no longer shared with you.' })
+  }, [])
+
   const refresh = useCallback(async () => {
     setActiveAccount(accountId)
-    const next = await api.state({ ...query, limit: PAGE_SIZE })
+    let next
+    try {
+      next = await api.state({ ...query, limit: PAGE_SIZE })
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 403 || !accountId) throw e
+      dropWithdrawn()
+      next = await api.state({ ...query, limit: PAGE_SIZE })
+    }
     pages.current.clear()
     pages.current.set(key, { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months })
     setState(next)
     setList({ key, entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months, loading: false })
     return next
-  }, [key, query, accountId])
+  }, [key, query, accountId, dropWithdrawn])
 
   const switchAccount = useCallback(async (id: string | null) => {
     if (id) localStorage.setItem('maasrot.account', id)
@@ -153,8 +168,16 @@ export default function App() {
         return
       }
       try {
-        setActiveAccount(localStorage.getItem('maasrot.account'))
-        const next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
+        const stored = localStorage.getItem('maasrot.account')
+        setActiveAccount(stored)
+        let next
+        try {
+          next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 403 || !stored) throw e
+          dropWithdrawn()
+          next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
+        }
         if (!cancelled) {
           const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months }
           pages.current.set(queryKey(EMPTY_QUERY), first)
@@ -171,7 +194,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [dropWithdrawn])
 
   // first page for whatever the list is currently filtered to
   useEffect(() => {

@@ -2,7 +2,7 @@ import type { Summary } from '../lib/summary'
 import { money, moneyParts } from '../lib/format'
 
 export default function Hero({ summary, currency }: { summary: Summary; currency: string }) {
-  const { due, allocated, unallocated, given, expectedMaaser } = summary
+  const { due, allocated, unallocated } = summary
   const total = Math.max(due, 0)
   const parts = moneyParts(total, currency)
   const allocShare = total > 0 ? Math.min(allocated / total, 1) : 0
@@ -23,7 +23,7 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
           ahead > 0 ? (
             <>Nothing due. You are <strong>{money(ahead, currency)}</strong> ahead of what your income has taken so far.</>
           ) : (
-            <>You have given <strong>{money(given, currency)}</strong> so far.</>
+            <>Nothing due right now.</>
           )
         ) : (
           <>
@@ -52,16 +52,6 @@ export default function Hero({ summary, currency }: { summary: Summary; currency
         </>
       ) : null}
 
-      <div className="hero-foot">
-        <span>
-          Given so far <b>{money(given, currency)}</b>
-        </span>
-        {expectedMaaser > 0 ? (
-          <span>
-            Planned maaser <b>{money(expectedMaaser, currency)}</b>
-          </span>
-        ) : null}
-      </div>
     </section>
   )
 }
