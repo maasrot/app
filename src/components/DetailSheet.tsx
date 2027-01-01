@@ -45,7 +45,7 @@ export default function DetailSheet({ entry, tags, currency, onEdit, onDelete, o
       ) : null}
       <div className="hero-note" style={{ marginBottom: 18 }}>
         {isIncome ? 'Income' : 'Donation'} · {longDate(entry.date)} ·{' '}
-        {entry.status === 'confirmed' ? (isIncome ? 'received' : 'given') : isIncome ? 'expected' : 'planned'}
+        {entry.status === 'confirmed' ? (isIncome ? 'received' : 'given') : 'planned'}
       </div>
 
       {isIncome && entry.maaser != null ? (

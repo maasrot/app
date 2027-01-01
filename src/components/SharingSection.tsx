@@ -3,6 +3,11 @@ import type { ShareRow } from '../lib/types'
 import { api } from '../lib/api'
 
 /** Sharing the account with someone else: invite by email, copy the link, revoke. */
+
+/** The link is built from the page the owner is on, so it always opens the app and not the API. */
+function inviteLink(id: string): string {
+  return `${window.location.origin}${window.location.pathname}#invite=${id}`
+}
 export default function SharingSection({ accountEmail }: { accountEmail: string }) {
   const [rows, setRows] = useState<ShareRow[] | null>(null)
   const [email, setEmail] = useState('')
@@ -30,7 +35,7 @@ export default function SharingSection({ accountEmail }: { accountEmail: string 
     setCopied(false)
     try {
       const res = await api.createShare(email.trim())
-      setLink(res.link)
+      setLink(inviteLink(res.id))
       setEmail('')
       await load()
     } catch (e) {
@@ -97,7 +102,7 @@ export default function SharingSection({ accountEmail }: { accountEmail: string 
                   <div style={{ fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.email}</div>
                   <div className="small">
                     {r.status === 'accepted' ? 'has access' : 'invited, not accepted yet'} ·{' '}
-                    <button style={{ textDecoration: 'underline' }} onClick={() => void copy(r.link)}>
+                    <button style={{ textDecoration: 'underline' }} onClick={() => void copy(inviteLink(r.id))}>
                       copy link
                     </button>
                   </div>

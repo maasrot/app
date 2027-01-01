@@ -148,6 +148,12 @@ export default function App() {
 
   const signOut = useCallback(() => {
     setToken(null)
+    // forget which account was open, so the next person to sign in on this device starts on their own
+    localStorage.removeItem('maasrot.account')
+    setActiveAccount(null)
+    setAccountId(null)
+    setPickerOpen(false)
+    setInvite(null)
     pages.current.clear()
     setState(null)
     setList(emptyList)

@@ -583,10 +583,12 @@ async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
 }
 
 /** The account behind a shared invitation, or null if the viewer has no live access. */
+/** Where the app itself lives. The API host is not the site, so the site origin is named here. */
 function publicBase(url: URL): string {
-  const origin = url.origin.includes('localhost') ? 'https://maasrot.github.io' : url.origin
-  return origin
+  if (url.origin.includes('localhost') || url.origin.includes('127.0.0.1')) return 'https://maasrot.github.io'
+  return APP_ORIGIN
 }
+const APP_ORIGIN = 'https://maasrot.github.io'
 
 async function sharedAccount(env: Env, viewerId: string, accountId: string): Promise<string | null> {
   const row = await env.DB.prepare(
