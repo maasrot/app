@@ -420,6 +420,28 @@ async function loadEntries(
   return { rows: page, nextCursor, total }
 }
 
+/** Month subtotals for whatever the list is filtered to. */
+async function monthSummary(env: Env, userId: string, filters: LedgerFilters) {
+  const where = filterClause(filters)
+  const rows = await env.DB.prepare(
+    `SELECT substr(date, 1, 7) AS month,
+            IFNULL(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
+            IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount ELSE 0 END), 0) AS donation,
+            count(*) AS entry_count
+       FROM entries WHERE user_id = ? AND deleted_at IS NULL${where.sql}
+       GROUP BY month ORDER BY month DESC`,
+  )
+    .bind(userId, ...where.values)
+    .all<MonthRow>()
+  return rows.results.map((m) => ({
+    month: m.month,
+    income: m.income,
+    donation: m.donation,
+    net: m.income - m.donation,
+    count: m.entry_count,
+  }))
+}
+
 async function loadTotals(env: Env, userId: string) {
   let row = await env.DB.prepare(
     'SELECT user_id, income_maaser, planned_maaser, given, allocated, entry_count FROM totals WHERE user_id = ?',
@@ -547,11 +569,26 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
   const page = await loadEntries(env, userId, opts)
   const entryTags = await tagsFor(env, page.rows.map((e) => e.id))
   const seriesLinks = await seriesTagsFor(env, series.results.map((s) => s.id))
-  const months = await env.DB.prepare(
-    'SELECT month, income, donation, entry_count FROM month_totals WHERE user_id = ? ORDER BY month DESC',
+  const filters = opts.filters ?? {}
+  const narrowed = Boolean(
+    filters.kind || filters.status || filters.from || filters.to || filters.min != null || filters.max != null ||
+      (filters.tags && filters.tags.length) || (filters.q || '').trim(),
   )
-    .bind(userId)
-    .all<MonthRow>()
+  const months = narrowed
+    ? await monthSummary(env, userId, filters)
+    : (
+        await env.DB.prepare(
+          'SELECT month, income, donation, entry_count FROM month_totals WHERE user_id = ? ORDER BY month DESC',
+        )
+          .bind(userId)
+          .all<MonthRow>()
+      ).results.map((m) => ({
+        month: m.month,
+        income: m.income,
+        donation: m.donation,
+        net: m.income - m.donation,
+        count: m.entry_count,
+      }))
 
   const today = iso(new Date())
   return {
@@ -566,13 +603,7 @@ async function loadState(env: Env, userId: string, opts: PageOptions = {}) {
     },
     tags: tags.results,
     totals,
-    months: months.results.map((m) => ({
-      month: m.month,
-      income: m.income,
-      donation: m.donation,
-      net: m.income - m.donation,
-      count: m.entry_count,
-    })),
+    months,
     page: { nextCursor: page.nextCursor, total: page.total },
     entries: page.rows.map((e) => mapEntry(e, entryTags.get(e.id) ?? [])),
     series: series.results.map((s) => {
@@ -779,6 +810,7 @@ async function handle(request: Request, env: Env, url: URL): Promise<Response> {
       entries: page.rows.map((e) => mapEntry(e, tags.get(e.id) ?? [])),
       nextCursor: page.nextCursor,
       total: page.total,
+      months: url.searchParams.get('cursor') ? undefined : await monthSummary(env, userId, filters),
     })
   }
 

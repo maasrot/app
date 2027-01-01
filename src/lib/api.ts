@@ -1,4 +1,4 @@
-import type { Entry, EntryInput, Series, SeriesInput, State } from './types'
+import type { Entry, EntryInput, MonthSummary, Series, SeriesInput, State } from './types'
 
 const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || 'http://localhost:8787').replace(/\/$/, '')
 const TOKEN_KEY = 'maasrot.token'
@@ -96,6 +96,7 @@ export interface EntryPage {
   entries: Entry[]
   nextCursor: string | null
   total: number
+  months?: MonthSummary[]
 }
 
 export const api = {

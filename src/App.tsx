@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api, getToken, setToken, type ListQuery } from './lib/api'
-import type { Entry, EntryInput, Kind, Series, SeriesInput, State, Tag } from './lib/types'
+import type { Entry, EntryInput, Kind, MonthSummary, Series, SeriesInput, State, Tag } from './lib/types'
 import { summaryFromTotals } from './lib/summary'
 import { emptyFilters, filterCount, type Filters } from './lib/filters'
 import { money } from './lib/format'
@@ -32,10 +32,13 @@ interface ListState {
   entries: Entry[]
   nextCursor: string | null
   total: number
+  months: MonthSummary[]
   loading: boolean
 }
 
-const emptyList: ListState = { key: '', entries: [], nextCursor: null, total: 0, loading: false }
+type CachedPage = { entries: Entry[]; nextCursor: string | null; total: number; months: MonthSummary[] }
+
+const emptyList: ListState = { key: '', entries: [], nextCursor: null, total: 0, months: [], loading: false }
 
 const EMPTY_QUERY: ListQuery = { q: '', kind: 'all', status: 'all', tags: [], from: '', to: '', min: '', max: '' }
 const queryKey = (q: ListQuery) => JSON.stringify(q)
@@ -55,7 +58,7 @@ export default function App() {
   const [list, setList] = useState<ListState>(emptyList)
 
   // one page set per filter combination, kept so switching back is instant
-  const pages = useRef(new Map<string, { entries: Entry[]; nextCursor: string | null; total: number }>())
+  const pages = useRef(new Map<string, CachedPage>())
   const loadingMore = useRef(false)
   const sentinel = useRef<HTMLDivElement | null>(null)
 
@@ -92,9 +95,9 @@ export default function App() {
   const refresh = useCallback(async () => {
     const next = await api.state({ ...query, limit: PAGE_SIZE })
     pages.current.clear()
-    pages.current.set(key, { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total })
+    pages.current.set(key, { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months })
     setState(next)
-    setList({ key, entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, loading: false })
+    setList({ key, entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months, loading: false })
     return next
   }, [key, query])
 
@@ -122,7 +125,7 @@ export default function App() {
       try {
         const next = await api.state({ ...EMPTY_QUERY, limit: PAGE_SIZE })
         if (!cancelled) {
-          const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total }
+          const first = { entries: next.entries, nextCursor: next.page.nextCursor, total: next.page.total, months: next.months }
           pages.current.set(queryKey(EMPTY_QUERY), first)
           setState(next)
           setList({ key: queryKey(EMPTY_QUERY), ...first, loading: false })
@@ -148,13 +151,14 @@ export default function App() {
       return
     }
     let cancelled = false
-    setList({ key, entries: [], nextCursor: null, total: 0, loading: true })
+    setList({ key, entries: [], nextCursor: null, total: 0, months: [], loading: true })
     api
       .entries({ ...query, limit: PAGE_SIZE })
       .then((page) => {
         if (cancelled) return
-        pages.current.set(key, { entries: page.entries, nextCursor: page.nextCursor, total: page.total })
-        setList({ key, entries: page.entries, nextCursor: page.nextCursor, total: page.total, loading: false })
+        const months = page.months ?? []
+        pages.current.set(key, { entries: page.entries, nextCursor: page.nextCursor, total: page.total, months })
+        setList({ key, entries: page.entries, nextCursor: page.nextCursor, total: page.total, months, loading: false })
       })
       .catch((e) => {
         if (cancelled) return
@@ -179,8 +183,9 @@ export default function App() {
       setList((l) => {
         if (l.key !== key) return l
         const entries = [...l.entries, ...page.entries]
-        pages.current.set(key, { entries, nextCursor: page.nextCursor, total: page.total })
-        return { ...l, entries, nextCursor: page.nextCursor, total: page.total, loading: false }
+        const months = page.months ?? l.months
+        pages.current.set(key, { entries, nextCursor: page.nextCursor, total: page.total, months })
+        return { ...l, entries, nextCursor: page.nextCursor, total: page.total, months, loading: false }
       })
     } catch {
       setList((l) => ({ ...l, loading: false }))
@@ -300,11 +305,11 @@ export default function App() {
   }
 
   const currency = state.settings.currency
+  // month subtotals come from the server for whatever the list is filtered to, so a
+  // half-loaded month still shows its real total
   const monthNet = (month: string, loaded: Entry[]) => {
-    if (!filtered) {
-      const found = state.months.find((m) => m.month === month)
-      if (found) return found.net
-    }
+    const found = list.months.find((m) => m.month === month)
+    if (found) return found.net
     let net = 0
     for (const e of loaded) net += e.kind === 'income' ? e.amount : -e.amount
     return net
