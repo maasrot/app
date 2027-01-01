@@ -465,13 +465,21 @@ textarea.input { height: auto; min-height: 72px; padding: 12px 14px; resize: ver
 .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 999px; background: #fff; transition: transform 160ms ease; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 .switch.on::after { transform: translateX(18px); }
 
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .stat { background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: 14px; min-width: 0; }
 .stat .k { font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
-.stat .v { font-family: 'Fraunces', 'Currency', serif; font-size: 24px; margin-top: 4px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-/* a long total on a narrow phone shrinks instead of pushing the page sideways */
-@media (max-width: 360px) {
-  .stat .v { font-size: 20px; }
+/* a long total wraps or shrinks rather than being clipped or pushing the page sideways */
+.stat .v {
+  font-family: 'Fraunces', 'Currency', serif;
+  font-size: clamp(17px, 5.6vw, 24px);
+  margin-top: 4px;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+@media (min-width: 560px) {
+  .stat-grid { grid-template-columns: repeat(3, 1fr); }
+  .stat .v { font-size: 22px; }
 }
 
 /* ---------- sign in ---------- */
