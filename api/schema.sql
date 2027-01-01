@@ -135,7 +135,7 @@ WHEN NEW.deleted_at IS NULL
 BEGIN
   INSERT INTO totals (user_id) VALUES (NEW.user_id) ON CONFLICT(user_id) DO NOTHING;
   UPDATE totals SET
-    income = income + (CASE WHEN NEW.kind = 'income' THEN NEW.amount_primary ELSE 0 END),
+    income = income + (CASE WHEN NEW.kind = 'income' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END),
     income_maaser = income_maaser + (CASE WHEN NEW.kind = 'income' AND NEW.status = 'confirmed' THEN IFNULL(NEW.maaser, 0) ELSE 0 END),
     planned_maaser = planned_maaser + (CASE WHEN NEW.kind = 'income' AND NEW.status = 'planned' THEN IFNULL(NEW.maaser, 0) ELSE 0 END),
     given = given + (CASE WHEN NEW.kind = 'donation' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END),
@@ -157,7 +157,7 @@ CREATE TRIGGER IF NOT EXISTS entries_totals_upd
 AFTER UPDATE ON entries
 BEGIN
   UPDATE totals SET
-    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' THEN OLD.amount_primary ELSE 0 END),
+    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),
     income_maaser = income_maaser - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN IFNULL(OLD.maaser, 0) ELSE 0 END),
     planned_maaser = planned_maaser - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'planned' THEN IFNULL(OLD.maaser, 0) ELSE 0 END),
     given = given - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'donation' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),
@@ -174,7 +174,7 @@ BEGIN
 
   INSERT INTO totals (user_id) VALUES (NEW.user_id) ON CONFLICT(user_id) DO NOTHING;
   UPDATE totals SET
-    income = income + (CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' THEN NEW.amount_primary ELSE 0 END),
+    income = income + (CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END),
     income_maaser = income_maaser + (CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' AND NEW.status = 'confirmed' THEN IFNULL(NEW.maaser, 0) ELSE 0 END),
     planned_maaser = planned_maaser + (CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'income' AND NEW.status = 'planned' THEN IFNULL(NEW.maaser, 0) ELSE 0 END),
     given = given + (CASE WHEN NEW.deleted_at IS NULL AND NEW.kind = 'donation' AND NEW.status = 'confirmed' THEN NEW.amount_primary ELSE 0 END),
@@ -198,7 +198,7 @@ CREATE TRIGGER IF NOT EXISTS entries_totals_del
 AFTER DELETE ON entries
 BEGIN
   UPDATE totals SET
-    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' THEN OLD.amount_primary ELSE 0 END),
+    income = income - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),
     income_maaser = income_maaser - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'confirmed' THEN IFNULL(OLD.maaser, 0) ELSE 0 END),
     planned_maaser = planned_maaser - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'income' AND OLD.status = 'planned' THEN IFNULL(OLD.maaser, 0) ELSE 0 END),
     given = given - (CASE WHEN OLD.deleted_at IS NULL AND OLD.kind = 'donation' AND OLD.status = 'confirmed' THEN OLD.amount_primary ELSE 0 END),

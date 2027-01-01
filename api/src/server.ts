@@ -29,21 +29,25 @@ if (hasTable('entries')) {
 
 // the totals table gained a running income total; older databases need the column,
 // and their triggers have to be rebuilt because CREATE TRIGGER IF NOT EXISTS keeps the old ones
-let rebuiltTotals = false
 if (hasTable('totals') && !columnsOf('totals').includes('income')) {
   db.exec('ALTER TABLE totals ADD COLUMN income INTEGER NOT NULL DEFAULT 0')
+}
+// the totals triggers are always rebuilt from the schema, because CREATE TRIGGER IF NOT EXISTS
+// would otherwise keep an older trigger body after the definition changes
+if (hasTable('entries')) {
   db.exec(
     'DROP TRIGGER IF EXISTS entries_totals_ins; DROP TRIGGER IF EXISTS entries_totals_upd; DROP TRIGGER IF EXISTS entries_totals_del;',
   )
-  rebuiltTotals = true
 }
 
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
 
-if (rebuiltTotals) {
+// repair the running income total against the records themselves
+if (hasTable('totals')) {
   db.exec(`UPDATE totals SET income = (
     SELECT IFNULL(SUM(e.amount_primary), 0) FROM entries e
-     WHERE e.user_id = totals.user_id AND e.deleted_at IS NULL AND e.kind = 'income')`)
+     WHERE e.user_id = totals.user_id AND e.deleted_at IS NULL
+       AND e.kind = 'income' AND e.status = 'confirmed')`)
 }
 
 if (hasTable('settings')) {

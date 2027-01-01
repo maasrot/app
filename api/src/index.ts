@@ -675,7 +675,7 @@ export async function recomputeTotals(env: Env, userId: string): Promise<void> {
   const now = new Date().toISOString()
   const agg = await env.DB.prepare(
     `SELECT
-       IFNULL(SUM(CASE WHEN kind = 'income' THEN amount_primary ELSE 0 END), 0) AS income,
+       IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS income,
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS income_maaser,
        IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'planned' THEN IFNULL(maaser, 0) ELSE 0 END), 0) AS planned_maaser,
        IFNULL(SUM(CASE WHEN kind = 'donation' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0) AS given,
