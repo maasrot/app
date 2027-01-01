@@ -42,6 +42,20 @@ if (hasTable('entries')) {
 
 db.exec(readFileSync(join(here, '../schema.sql'), 'utf8'))
 
+// rebuild the per-month subtotals from the records, so a change in what a month counts
+// reaches databases that already have stored months
+if (hasTable('month_totals') && hasTable('entries')) {
+  db.exec(`
+    DELETE FROM month_totals;
+    INSERT INTO month_totals (user_id, month, income, donation, entry_count)
+    SELECT user_id, substr(date, 1, 7),
+           IFNULL(SUM(CASE WHEN kind = 'income' AND status = 'confirmed' THEN amount_primary ELSE 0 END), 0),
+           IFNULL(SUM(CASE WHEN kind = 'donation' THEN amount_primary ELSE 0 END), 0),
+           count(*)
+      FROM entries WHERE deleted_at IS NULL GROUP BY user_id, substr(date, 1, 7)
+  `)
+}
+
 // repair the running income total against the records themselves
 if (hasTable('totals')) {
   db.exec(`UPDATE totals SET income = (
