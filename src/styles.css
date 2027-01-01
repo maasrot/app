@@ -479,3 +479,16 @@ textarea.input { height: auto; min-height: 72px; padding: 12px 14px; resize: ver
   .shell { padding-bottom: 96px; }
   .hero { padding-top: 40px; }
 }
+
+/* on wide screens keep the add button outside the content column so it never
+   covers an amount in the list */
+@media (min-width: 900px) {
+  .fab {
+    right: max(24px, calc((100vw - var(--maxw)) / 2 - 78px));
+    bottom: 32px;
+  }
+  .fab-menu {
+    right: max(24px, calc((100vw - var(--maxw)) / 2 - 78px));
+    bottom: 102px;
+  }
+}
